@@ -1,0 +1,84 @@
+stair_elevation_node:
+  ros__parameters:
+    # ── 坐标系与话题配置（对齐 FAST-LIO2）────────────────────────────────────
+    map_frame: "camera_init"
+    body_frame: "body"
+    odom_topic: "/Odometry"
+    lidar_topic: "/cloud_registered"
+    lidar_in_map_frame: true          # /cloud_registered 已在 camera_init 系；若用 /cloud_registered_body 则设 false
+    odom_qos_best_effort: false
+
+    # ── 深度相机配置（本配置用于纯雷达 / stairs_test_03 离线回放测试）─────────
+    enable_depth: false
+    depth_input_mode: "image"         # "image" | "pointcloud"
+
+    # ── 2 cm 精细滚动高程图参数（4.0m x 4.0m = 200x200 格，约 1.6 MB）──────
+    grid.length_x: 4.0
+    grid.length_y: 4.0
+    grid.resolution: 0.02
+    grid.min_variance: 0.00001
+    grid.max_variance: 0.05
+    grid.mahalanobis_thresh: 2.5
+    grid.candidate_confirm_hits: 2
+    grid.single_frame_confirm_points: 4
+    grid.candidate_merge_tol: 0.04
+    grid.min_rel_z: -1.60             # 保留下楼梯视野
+    grid.max_rel_z: 0.50              # 近距严控上限，彻底切除楼梯间斜顶天花板
+    grid.max_rel_z_slope: 0.42        # 随前方距离适度放宽以容纳上行台阶（<=23度）
+    grid.max_rel_z_far: 1.00
+    grid.enable_overhang_detection: false
+    grid.intra_cell_percentile: 0.75
+    grid.enable_ray_cleanup: false    # 预建图 PCD / 稀疏单雷达回放默认关闭射线侵蚀，防挖穿踏面
+    grid.ray_clearance_margin: 0.12
+    grid.ray_decay_step: 0.35
+    grid.ray_clear_threshold: 2.0
+    grid.ray_stride: 2
+    grid.enable_spike_filter: true
+    grid.spike_height_thresh: 0.08
+    grid.spike_max_support_neighbors: 1
+    grid.enable_hole_fill: true
+    grid.hole_fill_min_neighbors: 3
+    grid.hole_fill_iterations: 4
+
+    # ── 3D LiDAR 方差模型 ────────────────────────────────────────────────────
+    lidar.min_range: 0.25
+    lidar.max_range: 4.50
+    lidar.var_base: 0.018
+    lidar.var_range_coeff: 0.004
+
+    # ── 17x11（1.6m x 1.0m）运控滚动子图采样器 ────────────────────────────────
+    # 默认对齐 legged_gym 标准：x ∈ [-0.8, 0.8], y ∈ [-0.5, 0.5], 0.1m 间距
+    # 若新训梯控策略希望前方多看 30cm，将 sampler.x_min 改为 -0.50 即可（范围 [-0.5, 1.1]）
+    sampler.publish_hz: 50.0
+    sampler.nx: 17
+    sampler.ny: 11
+    sampler.res_x: 0.10
+    sampler.res_y: 0.10
+    sampler.x_min: -0.80
+    sampler.y_min: -0.50
+    sampler.row_major: true
+    sampler.x_ascending: true
+    sampler.y_ascending: true
+    sampler.sample_mode: "patch_percentile"   # "patch_percentile" | "nearest" | "bilinear"
+    sampler.patch_radius_cells: 1             # 3x3 精细格 = 6cm x 6cm 足端尺度
+    sampler.patch_percentile: 0.75
+    sampler.sign_convention: "base_minus_map" # "base_minus_map" | "map_minus_base"
+    sampler.height_offset: 0.50
+    sampler.clip_min: -1.0
+    sampler.clip_max: 1.0
+    sampler.default_fallback_rel_z: -0.35
+    sampler.fallback_search_radius_cells: 8
+    # body(IMU) 到运控 base_link 的静态偏置 [x, y, z, roll, pitch, yaw]
+    sampler.T_body_base: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+
+    # ── 输出与可视化开关 ──────────────────────────────────────────────────────
+    output.height_scan_topic: "/locomotion/height_scan"
+    output.publish_float_array: true
+    output.height_scan_array_topic: "/locomotion/height_scan_array"
+    output.height_scan_points_topic: "/locomotion/height_scan_points"
+    output.grid_map_topic: "/stair_elevation/grid_map"
+    output.map_cloud_topic: "/stair_elevation/map_cloud"
+    output.publish_grid_map: true
+    output.publish_map_cloud: false
+    output.grid_map_hz: 10.0
+    output.scan_points_hz: 20.0

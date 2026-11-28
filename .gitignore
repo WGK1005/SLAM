@@ -1,0 +1,24 @@
+# Build & ROS 2 runtime artifacts
+build/
+install/
+log/
+
+# Third-party / upstream nested git repositories
+src/kindr/
+src/kindr_ros/
+src/elevation_mapping_ros2/
+
+# Python / editor / temporary caches
+__pycache__/
+*.pyc
+*.pyo
+.vscode/
+*.log
+
+# Large point clouds, bags, and binary map exports
+*.pcd
+*.ply
+*.bag
+*.db3
+*.bin
+*.npz
