@@ -86,10 +86,12 @@ flowchart TD
 
 | 分支 | 定位 | 核心内容 |
 | :--- | :--- | :--- |
-| **`main`** *(当前)* | **核心感知工作区** | FAST-LIO2、Open3D 无先验全局重定位、Rolling Map Updater、Elevation Mapping CuPy 与标定/诊断工具集 |
-| **`planning`** | **决策与规划** | `SCU-TDT-V1`（YAstar 搜索、MinimumSnap OSQP 轨迹优化、Gazebo 障碍物仿真与导航节点） |
-| **`wrl716`** | **雷达驱动扩展** | 万集 WLR-716 激光雷达 ROS 2 驱动、UDP 抓包诊断与 RViz 配置 |
-| **`scripts`** | **边缘端运维脚本** | Orange Pi 4 Pro 免密同步、地图与定位结果图一键拉取脚本 |
+| **`main`** *(当前 · 最终可部署版)* | **核心感知工作区** | FAST-LIO2、Open3D 零先验全局重定位 V2、Rolling Map Updater、Elevation Mapping CuPy 与一键部署/标定/诊断工具集 |
+| **`elevation`** | **2 cm 局部高程建图** | `stair_elevation_mapper`（机载 CPU 无独显 `O(1)` 环形缓冲、双状态抗飞点、低净空悬空检测与 50 Hz 187 点 RL 高度采样） |
+| **`my_nav`** | **零 Nav2 地形导航栈** | 纯 C++17 导航核心（双尺度高程代价图、有符号 ESDF、A\*、L-BFGS B-Spline、MPPI/Pure Pursuit、11 种关卡模式与四级脱困） |
+| **`planning`** | **赛场规划与仿真** | `SCU-TDT-V1`（势场 YAstar、Square SFC + Eigen ADMM Minimum Snap、ROBOCON/RMUC Gazebo 障碍赛仿真） |
+| **`wrl716`** | **2D 雷达驱动扩展** | 万集 WLR-716 2D 激光雷达 ROS 2 驱动、多线程 IP 扫描与 ARP 抓包寻址 |
+| **`scripts`** | **边缘端运维脚本** | Orange Pi 4 Pro 源码同步、远程 `colcon` 编译与实机定位图时间戳归档拉取 |
 
 ---
 
@@ -127,16 +129,22 @@ fast_lio_ws/
 
 ## 🚀 快速开始
 
-### 1. 环境准备与编译
-> 详细依赖安装见 [`SETUP_X86.md`](SETUP_X86.md)，每次开启新终端建议先执行 `source ros_env.sh` 隔离环境变量。
+### 1. 一键拉取、环境准备与 Release 编译
+> 详细依赖与踩坑排查见 [`SETUP_X86.md`](SETUP_X86.md)，每次开启新终端建议先执行 `source ros_env.sh` 隔离环境变量。
 
 ```bash
-# 1) 安装依赖（Ubuntu 22.04 + ROS 2 Humble，可选清华源）
-bash setup_x86.sh --mirror tuna
+# 0) 克隆最终可部署主分支（含子模块）
+git clone --recursive https://github.com/WGK1005/SLAM.git ~/fast_lio_ws
+cd ~/fast_lio_ws
 
-# 2) 加载纯净 ROS 2 环境并编译核心感知包
+# 1) 安装依赖（Ubuntu 22.04 + ROS 2 Humble，国内推荐清华源）并执行 40 项只读体检
+bash setup_x86.sh --mirror tuna
+bash check_env.sh
+
+# 2) 加载纯净 ROS 2 环境并 Release 编译全部核心包
 source ~/fast_lio_ws/ros_env.sh
-colcon build --symlink-install --packages-select fast_lio open3d_loc rolling_map_updater
+colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release \
+  --packages-select fast_lio hipnuc_msgs hipnuc_imu open3d_loc rolling_map_updater
 source install/setup.bash
 ```
 

@@ -136,11 +136,19 @@ groups | grep dialout
 
 ---
 
-## 5. 把代码搬过去
+## 5. 获取代码（直接 Clone 或离线打包迁移）
 
-我们的改动**大部分还没 commit**（6 个已跟踪文件被改 + 4 个新文件未跟踪），所以**别只 clone 上游**，否则跑不起来。
+### 方式 A：直接克隆最终可部署主分支（推荐）
 
-### 本机打包（在**这台**机器执行）
+所有针对 VLP-16、HI12 IMU、时间规范化、全局重定位 V2 与滚动地图的工程改动均已集成至 `WGK1005/SLAM` 的 `main` 分支：
+
+```bash
+git clone --recursive https://github.com/WGK1005/SLAM.git ~/fast_lio_ws
+```
+
+### 方式 B：无网 / 局域网机器离线打包迁移
+
+若目标工控机或边缘板无外网，可直接在本机打包同步（排除编译产物与 `.git` 后体积约 103 MB）：
 
 ```bash
 cd ~
@@ -152,52 +160,17 @@ tar czf ~/fast_lio_ws_export.tgz \
   --exclude='__pycache__' \
   fast_lio_ws
 
-# 地图和 bag 建议一起带上（可选，约 1.3 GB）
+# 地图和 bag 可选一起带上
 tar czf ~/bags_export.tgz bags maps
 ```
 
-体积参考：`fast_lio_ws` 全量 354 MB，其中 `src/FAST_LIO/.git` 独占 **219 MB**。
-排除 `.git` 后约 **103 MB**，工作树内容完全一致（未提交的改动都在文件里，不依赖 git）。
-想保留历史就把 `--exclude='*/.git'` 去掉，代价是包大 3 倍。
-
-拷到小主机后：
+拷到目标主机后解压：
 
 ```bash
 cd ~ && tar xzf fast_lio_ws_export.tgz && tar xzf bags_export.tgz
 ```
 
-### 如果要从小主机重新拉源码（不搬 tar 包时）
-
-```bash
-mkdir -p ~/fast_lio_ws/src && cd ~/fast_lio_ws/src
-
-# FAST-LIO：必须带 --recursive，否则缺 ikd-Tree 子模块
-git clone -b ros2 --recursive https://github.com/Ericsii/FAST_LIO.git
-cd FAST_LIO
-git checkout 2fffc57          # 我们验证过的 commit
-git submodule update --init --recursive
-
-# HiPNUC SDK：hipnuc_imu 硬依赖完整的 products/c/hipnuc + products/c/serial
-cd ~/fast_lio_ws/src
-git clone https://github.com/hipnuc/products.git
-cd products && git checkout 2676ffb
-
-# 然后把本机的改动搬过来：见 SETUP_X86.md §5 的补丁导出
-```
-
-> **关键**：`hipnuc_imu/CMakeLists.txt` 第 12-19 行会去找 `src/products/c/hipnuc/CMakeLists.txt`，
-> 找不到直接 `FATAL_ERROR`。所以 `products` 必须是**完整仓库**，不能只拷 `ros/ros2` 两个包。
-
-本机导出补丁（在这台机器执行）：
-
-```bash
-cd ~/fast_lio_ws/src/FAST_LIO
-git diff > ~/fast_lio_local.patch          # 6 个已改文件
-git status --short                          # 4 个新文件需单独拷
-#   config/velodyne_driver.yaml
-#   config/velodyne_raw.yaml
-#   launch/velodyne_hi12_bringup.launch.py
-```
+> **说明**：`hipnuc_imu/CMakeLists.txt` 依赖同仓库内的 `src/products/c/hipnuc` 与 `src/products/c/serial`，迁移时须保留完整的 `src/products` 目录。
 
 ---
 

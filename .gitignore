@@ -37,3 +37,6 @@ src/FAST_LIO/log/
 .vscode/
 .idea/
 
+# Local sensor launch files excluded from main release
+src/open3d_loc/launch/loc_mid360.launch.py
+

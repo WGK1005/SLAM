@@ -4,8 +4,16 @@ import numpy as np
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
+from matplotlib import font_manager as fm
 
-plt.rcParams['font.sans-serif'] = ['WenQuanYi Micro Hei', 'WenQuanYi Zen Hei', 'Droid Sans Fallback', 'DejaVu Sans']
+for _fp in (
+    os.path.expanduser('~/.local/share/fonts/wqy-microhei.ttc'),
+    '/usr/share/fonts/truetype/wqy/wqy-microhei.ttc',
+):
+    if os.path.exists(_fp):
+        fm.fontManager.addfont(_fp)
+
+plt.rcParams['font.sans-serif'] = ['WenQuanYi Micro Hei', 'WenQuanYi Zen Hei', 'DejaVu Sans']
 plt.rcParams['axes.unicode_minus'] = False
 
 def load_pcd(p):
@@ -86,11 +94,21 @@ def main():
     coarse_walls = filter_wall_slice(coarse_pts, z_floor)
     fine_walls = filter_wall_slice(fine_pts, z_floor)
 
-    x_min, x_max = -7.5, 3.8
-    y_min, y_max = -2.5, 11.5
+    # 根据先验地图与当前定位坐标自适应计算显示边界
+    ref_pts = map_walls if len(map_walls) > 0 else map_pts
+    if len(ref_pts) > 0:
+        x_lo, x_hi = float(np.min(ref_pts[:, 0])), float(np.max(ref_pts[:, 0]))
+        y_lo, y_hi = float(np.min(ref_pts[:, 1])), float(np.max(ref_pts[:, 1]))
+        x_min = min(x_lo, fine_x, coarse_x) - 0.8
+        x_max = max(x_hi, fine_x, coarse_x) + 0.8
+        y_min = min(y_lo, fine_y, coarse_y) - 0.8
+        y_max = max(y_hi, fine_y, coarse_y) + 0.8
+    else:
+        x_min, x_max = -7.5, 3.8
+        y_min, y_max = -2.5, 11.5
     res = 0.04
-    xbins = int((x_max - x_min) / res)
-    ybins = int((y_max - y_min) / res)
+    xbins = max(10, int((x_max - x_min) / res))
+    ybins = max(10, int((y_max - y_min) / res))
 
     H, _, _ = np.histogram2d(
         map_walls[:, 0], map_walls[:, 1],
@@ -124,6 +142,7 @@ def main():
     ax1.set_ylabel("全局坐标系 Y (m)", fontsize=11)
     ax1.set_xlim(x_min, x_max)
     ax1.set_ylim(y_min, y_max)
+    ax1.set_aspect('equal', adjustable='box')
     ax1.grid(True, linestyle=':', alpha=0.5)
     ax1.legend(loc='lower left', framealpha=0.92, fontsize=10)
 
@@ -154,6 +173,7 @@ def main():
     ax2.set_ylabel("全局坐标系 Y (m)", fontsize=11)
     ax2.set_xlim(x_min, x_max)
     ax2.set_ylim(y_min, y_max)
+    ax2.set_aspect('equal', adjustable='box')
     ax2.grid(True, linestyle=':', alpha=0.5)
     ax2.legend(loc='lower left', framealpha=0.92, fontsize=10)
 
@@ -196,11 +216,19 @@ def main():
         f"墙面残差 : {wall_rmse_cm:.2f} cm\n"
         f"总计算耗时 : {coarse_ms + fine_ms:.1f} ms"
     )
-    # 自动选择文本框偏移方向防止出界
-    offset_x = 0.45 if fine_x < 0.0 else -3.2
-    offset_y = -0.3 if fine_y > 2.0 else 1.2
+    # 自动选择文本框偏移方向防止出界（保持内部文字左对齐）
+    x_mid = 0.5 * (x_min + x_max)
+    y_mid = 0.5 * (y_min + y_max)
+    span_x = max(2.0, x_max - x_min)
+    span_y = max(2.0, y_max - y_min)
+    offset_x = 0.05 * span_x if fine_x <= x_mid else -0.42 * span_x
+    if fine_y <= y_mid:
+        offset_y, va_align = 0.06 * span_y, 'bottom'
+    else:
+        offset_y, va_align = -0.06 * span_y, 'top'
     ax.text(fine_x + offset_x, fine_y + offset_y, info_box,
             fontsize=10.5, fontweight='bold', color='#b71c1c', zorder=7,
+            ha='left', va=va_align,
             bbox=dict(boxstyle='round,pad=0.6', facecolor='#fffde7', alpha=0.95, edgecolor='#d32f2f', lw=1.5))
 
     ax.set_title(f"实机开机无先验全局自定位结果 [{ts}] (V2 纯墙面几何锁定)\n"
@@ -210,6 +238,7 @@ def main():
     ax.set_ylabel("全局坐标系 Y (米)", fontsize=12)
     ax.set_xlim(x_min, x_max)
     ax.set_ylim(y_min, y_max)
+    ax.set_aspect('equal', adjustable='box')
     ax.grid(True, linestyle='--', alpha=0.5)
     ax.legend(loc='upper right', fontsize=10.5, framealpha=0.92)
     plt.tight_layout()

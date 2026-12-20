@@ -1,24 +1,17 @@
-# PC 测试手册：VLP-16 + 超核 HI12 + FAST-LIO2
+# 实机测试与验收手册：VLP-16 + 超核 HI12 + FAST-LIO2
 
 > 工作区：`~/fast_lio_ws`　配置：`src/FAST_LIO/config/velodyne.yaml`、`velodyne_driver.yaml`
-> 工具：`~/fast_lio_ws/tools/*`　手册：本文件
+> 工具：`~/fast_lio_ws/tools/*`
 
-## 📍 当前进度（2026-10-17）
+## 📍 实机验收基线指标
 
-| 步骤 | 状态 | 说明 |
+| 验证项 | 实测基线 | 说明 |
 |---|---|---|
-| §0 环境 | ✅ | `ros_env.sh` 清 `/mnt/` 污染变量 |
-| §1 一键启动 | ✅ | 5 节点链路（驱动→transform→规范化→IMU→建图）已跑通 |
-| §2 验收 | ✅ | 点云 9.86 Hz / IMU 194 Hz / 静止漂移 0.007 m |
-| §3 外参 | ✅ | `extrinsic_R` = 单位阵、`extrinsic_T` = `[0, 0, -0.0455]` |
-| §4 运动测试 | ◐ | 已出干净地图（121373 点）；**`time_offset_lidar_to_imu` 仍是 0.0** |
-| §5 录包 | ◐ | 静态/慢速包 `pc_base2` 已录；**动态包缺**（P95 \|ω\| = 0.064 rad/s，不够标偏移） |
-| §6 IMU 200 Hz | ✅ | 194 Hz / 230400 波特率 |
-| 正式建图出图 | ⬜ | 等时间偏移标定完再做 |
-
-**下一步（唯一阻塞项）**：录动态包（§5.1）→ `scan_time_offset.py` 扫描 → 填 `time_offset_lidar_to_imu` → 正式建图 `/map_save` → `render_map.py`
-
----
+| §0 环境隔离 | ✅ | `ros_env.sh` 清理外部路径污染并加载 ROS 2 Humble + 本工作区 |
+| §1 一键启动 | ✅ | 5 节点链路（驱动 → 点云转换 → 时间规范化 → IMU → FAST-LIO2） |
+| §2 整机验收 | ✅ | 点云 `~10 Hz` / IMU `194–200 Hz`（`230400` 波特率）/ 静止漂移 `0.007 m` |
+| §3 雷惯外参 | ✅ | `extrinsic_R` = 单位阵、`extrinsic_T` = `[0, 0, -0.0455]` |
+| §4–5 录包与偏移标定 | ✅ | 动态包（开头静止 3–5 s + 快速旋转）配合 `scan_time_offset.py` 复核 |
 
 ---
 
