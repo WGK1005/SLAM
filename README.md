@@ -77,4 +77,4 @@ bash ~/elevation_ws/replay_stairs_03_fine.sh
 python3 ~/elevation_ws/tools/export_stair_elevation_2cm_map.py
 ```
 
-> 配套实机 Mid-360 + RealSense D455 一键启动与 360° 解锁脚本请见 [`mid360_d455`](https://github.com/WGK1005/SLAM/tree/mid360_d455) 分支；下游 2.5D 高程代价地图与规划器请见 [`my_nav`](https://github.com/WGK1005/SLAM/tree/my_nav) 分支。
+> 下游 2.5D 高程代价地图与零 Nav2 规划器请见 [`my_nav`](https://github.com/WGK1005/SLAM/tree/my_nav) 分支；3D 建图与重定位主线请见 [`main`](https://github.com/WGK1005/SLAM/tree/main) 分支。
