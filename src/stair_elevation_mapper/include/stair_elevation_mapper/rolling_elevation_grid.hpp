@@ -50,6 +50,7 @@ struct GridConfig {
   int hole_fill_min_neighbors = 3;
   int hole_fill_iterations = 4;
   bool hole_fill_require_opposite_support = false;
+  float hole_fill_riser_span_thresh = 0.08f;
 
   // Dual-layer overhang / height-limit bar clearance detection (e.g. 29cm RC frame).
   bool enable_overhang_detection = true;

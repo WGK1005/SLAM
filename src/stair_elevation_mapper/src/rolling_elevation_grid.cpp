@@ -251,8 +251,11 @@ bool RollingElevationGrid::queryOverhangLogical(int lx, int ly,
   }
   const Cell& c = cells_[logicalToFlat(lx, ly)];
   if (c.valid && c.overhang_valid && std::isfinite(c.overhang_z)) {
-    clearance_out = c.overhang_z - c.z;
-    return true;
+    const float clearance = c.overhang_z - c.z;
+    if (clearance >= cfg_.overhang_min_clearance) {
+      clearance_out = clearance;
+      return true;
+    }
   }
   return false;
 }
@@ -536,6 +539,12 @@ void RollingElevationGrid::integrateFrame(
       c.overhang_valid = 0;
       c.overhang_z = std::numeric_limits<float>::quiet_NaN();
     }
+    if (c.valid && c.overhang_valid &&
+        (!std::isfinite(c.overhang_z) ||
+         (c.overhang_z - c.z) < cfg_.overhang_min_clearance)) {
+      c.overhang_valid = 0;
+      c.overhang_z = std::numeric_limits<float>::quiet_NaN();
+    }
 
     // Lightweight 2D DDA visibility cleanup on strided target cells.
     if (cfg_.enable_ray_cleanup &&
@@ -723,7 +732,8 @@ void RollingElevationGrid::runPostProcessLocked() {
             // to keep step edges crisp instead of blending into a ramp.
             const float span = nbr_z[n_cnt - 1] - nbr_z[0];
             filled_z_next_[flat] =
-                (span > 0.08f) ? nbr_z[n_cnt / 4] : nbr_z[n_cnt / 2];
+                (span > cfg_.hole_fill_riser_span_thresh) ? nbr_z[n_cnt / 4]
+                                                         : nbr_z[n_cnt / 2];
             filled_valid_next_[flat] = 1;
             changed = true;
           }

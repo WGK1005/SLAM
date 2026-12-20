@@ -2,7 +2,7 @@ stair_elevation_node:
   ros__parameters:
     use_sim_time: false
 
-    # ── 坐标系与实机传感器话题（Mid-360 FAST-LIO2 + Berxel iHawk 100Q）────────
+    # ── 坐标系与实机传感器话题（Mid-360 FAST-LIO2 + Intel RealSense D455）──────
     map_frame: "camera_init"
     body_frame: "body"
     odom_topic: "/Odometry"
@@ -10,15 +10,22 @@ stair_elevation_node:
     lidar_in_map_frame: false
     odom_qos_best_effort: false
 
-    # ── Berxel iHawk 100Q 纯深度流融合（mono16, 640x400 @ 30Hz）────────────────
+    # ── Intel RealSense D455 纯深度流融合（16UC1, 640x480 @ 30Hz）──────────────
     enable_depth: true
     depth_input_mode: "image"
-    depth.image_topic: "/depth/depth_raw"
-    depth.info_topic: "/depth/camera_info"
-    depth.cloud_topic: "/berxel_cloudpoint"
-    depth.stride: 1
-    depth.min_range: 0.30
-    depth.max_range: 2.20
+    depth.image_topic: "/camera/camera/depth/image_rect_raw"
+    depth.info_topic: "/camera/camera/depth/camera_info"
+    depth.cloud_topic: "/camera/camera/depth/color/points"
+    # 小主机实测 D455 640x480 出厂标定内参（CameraInfo 未到达时自动兜底）
+    depth.fallback_fx: 391.68396
+    depth.fallback_fy: 391.68396
+    depth.fallback_cx: 323.75592
+    depth.fallback_cy: 242.40868
+    depth.fallback_width: 640
+    depth.fallback_height: 480
+    depth.stride: 2
+    depth.min_range: 0.45
+    depth.max_range: 2.50
     depth.flying_pixel_jump_thresh: 0.04
     depth.flying_pixel_dist_ratio: 0.025
     depth.erode_invalid_border: true
@@ -26,12 +33,12 @@ stair_elevation_node:
     depth.max_defer_queue: 4
     depth.depth_scale: 0.001
     depth.min_valid_pixel_ratio: 0.05
-    depth.var_base: 0.004
-    depth.var_dist_sq_coeff: 0.008
+    depth.var_base: 0.005
+    depth.var_dist_sq_coeff: 0.012
     depth.time_offset_sec: 0.0
-    # 占位外参：body(Mid-360) -> berxel_camera_depth_optical_frame（前视正装光学系）
-    # 传感器刚性固定上狗后，请务必用实测 ICP 外参替换此处！
-    depth.T_body_cam: [0.0, 0.0, 0.0, -1.5707963, 0.0, -1.5707963]
+    # 刚性安装外参：body(Mid-360 中心) -> camera_depth_optical_frame
+    # 注意：更换为 D455 后，请按实际安装支架重新量测/标定 [x, y, z, roll, pitch, yaw]
+    depth.T_body_cam: [0.07200, 0.00800, -0.08300, 1.577779, -0.016057, 1.569637]
 
     # ── 2 cm 精细滚动高程图（实机滤波加固）────────────────────────────────────
     grid.length_x: 4.0
@@ -60,8 +67,8 @@ stair_elevation_node:
     grid.hole_fill_iterations: 2
     grid.hole_fill_require_opposite_support: true
 
-    # ── 29cm 限高框双层悬空检测 ───────────────────────────────────────────────
-    grid.enable_overhang_detection: true
+    # ── 纯 2.5D 基础高程图（特定关卡如限高框悬空检测不放在公共配置中，按关卡单独开启）──
+    grid.enable_overhang_detection: false
     grid.overhang_min_clearance: 0.18
     grid.overhang_max_clearance: 0.65
     grid.overhang_mid_band_margin: 0.05

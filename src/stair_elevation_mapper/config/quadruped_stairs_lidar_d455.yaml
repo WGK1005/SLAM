@@ -1,0 +1,110 @@
+stair_elevation_node:
+  ros__parameters:
+    # ── 坐标系与话题配置（零刻 5800H 实机：FAST-LIO2 + Intel RealSense D455）───
+    map_frame: "camera_init"
+    body_frame: "body"
+    odom_topic: "/Odometry"
+    lidar_topic: "/cloud_registered_body"
+    lidar_in_map_frame: false         # /cloud_registered_body 在 body 系，节点用当前位姿精确变换
+    odom_qos_best_effort: false
+
+    # ── Intel RealSense D455 深度流补点云配置（同时支持 image 与 pointcloud）──
+    enable_depth: true
+    depth_input_mode: "image"         # 优先 "image"（省CPU/内存）；若驱动仅发点云则改 "pointcloud"
+
+    # 模式 A：16-bit 深度图直读（推荐，已对齐小主机 realsense2_camera 实测话题）
+    depth.image_topic: "/camera/camera/depth/image_rect_raw"
+    depth.info_topic: "/camera/camera/depth/camera_info"
+    # 小主机实测 D455 640x480 出厂标定内参（CameraInfo 未到达时自动兜底）
+    depth.fallback_fx: 391.68396
+    depth.fallback_fy: 391.68396
+    depth.fallback_cx: 323.75592
+    depth.fallback_cy: 242.40868
+    depth.fallback_width: 640
+    depth.fallback_height: 480
+
+    # 模式 B：深度点云输入备选
+    depth.cloud_topic: "/camera/camera/depth/color/points"
+    depth.cloud_in_map_frame: false
+
+    # D455 几何与飞点滤波参数（87°x58°, 95mm 基线, 0.45~6m, <2%@4m）
+    depth.stride: 2                   # 640x480 按 stride=2 降采样，单帧约 7.6 万像素 (5800H <1ms)
+    depth.min_range: 0.45
+    depth.max_range: 2.50             # 只取近距高精度踏面，远端交给 LiDAR
+    depth.flying_pixel_jump_thresh: 0.04
+    depth.depth_scale: 0.001          # 16UC1 毫米转米
+    depth.min_valid_pixel_ratio: 0.05 # 室外强光失效时自动降级，仅用 LiDAR
+    depth.var_base: 0.005
+    depth.var_dist_sq_coeff: 0.012
+    depth.time_offset_sec: 0.0        # 标定后的深度帧时间偏移 (s)
+    # 实机安装外参 T_body_cam: [x, y, z, roll, pitch, yaw] (body -> camera_depth_optical_frame)
+    # 注意标准光学系 Z 朝前、X 朝右、Y 朝下；更换为 D455 后请按实车支架标定修改
+    depth.T_body_cam: [0.28, 0.0, -0.05, -2.1817, 0.0, -1.5708]
+
+    # ── 2 cm 精细滚动高程图参数 ─────────────────────────────────────────────
+    grid.length_x: 4.0
+    grid.length_y: 4.0
+    grid.resolution: 0.02
+    grid.min_variance: 0.00001
+    grid.max_variance: 0.05
+    grid.mahalanobis_thresh: 2.5
+    grid.candidate_confirm_hits: 2
+    grid.single_frame_confirm_points: 4
+    grid.candidate_merge_tol: 0.04
+    grid.min_rel_z: -1.60
+    grid.max_rel_z: 0.50
+    grid.max_rel_z_slope: 0.42
+    grid.max_rel_z_far: 1.00
+    grid.enable_overhang_detection: false
+    grid.intra_cell_percentile: 0.75
+    grid.enable_ray_cleanup: true
+    grid.ray_clearance_margin: 0.12
+    grid.ray_decay_step: 0.35
+    grid.ray_clear_threshold: 2.0
+    grid.ray_stride: 2
+    grid.enable_spike_filter: true
+    grid.spike_height_thresh: 0.08
+    grid.spike_max_support_neighbors: 1
+    grid.enable_hole_fill: true
+    grid.hole_fill_min_neighbors: 3
+    grid.hole_fill_iterations: 4
+
+    # ── 3D LiDAR 方差模型 ────────────────────────────────────────────────────
+    lidar.min_range: 0.25
+    lidar.max_range: 4.50
+    lidar.var_base: 0.018
+    lidar.var_range_coeff: 0.004
+
+    # ── 17x11（1.6m x 1.0m）运控滚动子图采样器 ────────────────────────────────
+    sampler.publish_hz: 50.0
+    sampler.nx: 17
+    sampler.ny: 11
+    sampler.res_x: 0.10
+    sampler.res_y: 0.10
+    sampler.x_min: -0.80              # 对称布局 [-0.8, 0.8]；梯控前偏可改为 -0.50 -> [-0.5, 1.1]
+    sampler.y_min: -0.50
+    sampler.row_major: true
+    sampler.x_ascending: true
+    sampler.y_ascending: true
+    sampler.sample_mode: "patch_percentile"
+    sampler.patch_radius_cells: 1
+    sampler.patch_percentile: 0.75
+    sampler.sign_convention: "base_minus_map"
+    sampler.height_offset: 0.50
+    sampler.clip_min: -1.0
+    sampler.clip_max: 1.0
+    sampler.default_fallback_rel_z: -0.35
+    sampler.fallback_search_radius_cells: 8
+    sampler.T_body_base: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+
+    # ── 输出与可视化开关 ──────────────────────────────────────────────────────
+    output.height_scan_topic: "/locomotion/height_scan"
+    output.publish_float_array: false # 实机跑运控默认关掉冗余 MultiArray，按需打开
+    output.height_scan_array_topic: "/locomotion/height_scan_array"
+    output.height_scan_points_topic: "/locomotion/height_scan_points"
+    output.grid_map_topic: "/stair_elevation/grid_map"
+    output.map_cloud_topic: "/stair_elevation/map_cloud"
+    output.publish_grid_map: true
+    output.publish_map_cloud: false
+    output.grid_map_hz: 10.0
+    output.scan_points_hz: 15.0

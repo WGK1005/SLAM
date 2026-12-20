@@ -10,16 +10,24 @@ stair_elevation_node:
     lidar_in_map_frame: false
     odom_qos_best_effort: false
 
-    # ── 博升光电 100Q 深度相机补盲（实机置 true，Gazebo 纯雷达置 false）──────
+    # ── Intel RealSense D455 深度相机补盲（实机置 true，Gazebo 纯雷达置 false）──
     enable_depth: false
     depth_input_mode: "image"
-    depth.image_topic: "/berxel/depth/image_raw"
-    depth.info_topic: "/berxel/depth/camera_info"
-    depth.cloud_topic: "/berxel/depth/points"
+    depth.image_topic: "/camera/camera/depth/image_rect_raw"
+    depth.info_topic: "/camera/camera/depth/camera_info"
+    depth.cloud_topic: "/camera/camera/depth/color/points"
+    depth.fallback_fx: 391.68396
+    depth.fallback_fy: 391.68396
+    depth.fallback_cx: 323.75592
+    depth.fallback_cy: 242.40868
+    depth.fallback_width: 640
+    depth.fallback_height: 480
     depth.stride: 2
-    depth.min_range: 0.30
-    depth.max_range: 2.20
+    depth.min_range: 0.45
+    depth.max_range: 2.50
     depth.flying_pixel_jump_thresh: 0.04
+    depth.var_base: 0.005
+    depth.var_dist_sq_coeff: 0.012
     depth.T_body_cam: [0.28, 0.0, -0.05, -2.1817, 0.0, -1.5708]
 
     # ── 2 cm 精细滚动高程图参数（专治 RC 10cm 绕桩、8cm 高墙、29cm 限高框）────

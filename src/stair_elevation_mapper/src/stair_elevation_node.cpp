@@ -188,7 +188,9 @@ class StairElevationNode : public rclcpp::Node {
       RCLCPP_INFO(get_logger(), "Depth fusion disabled (LiDAR-only mode).");
     }
 
-    auto loc_qos = rclcpp::SensorDataQoS();
+    auto loc_qos = rclcpp::QoS(rclcpp::KeepLast(5)).reliable();
+    auto imu_pub_qos = rclcpp::QoS(rclcpp::KeepLast(20)).reliable();
+    auto viz_qos = rclcpp::SensorDataQoS();
     height_scan_pub_ =
         create_publisher<stair_elevation_msgs::msg::HeightScan17x11>(
             height_scan_topic_, loc_qos);
@@ -202,12 +204,12 @@ class StairElevationNode : public rclcpp::Node {
     }
     if (imu_enable_ && publish_base_imu_) {
       base_imu_pub_ = create_publisher<sensor_msgs::msg::Imu>(
-          base_imu_topic_, loc_qos);
+          base_imu_topic_, imu_pub_qos);
     }
     target_ground_z_pub_ = create_publisher<std_msgs::msg::Float32>(
         target_ground_z_topic_, loc_qos);
     scan_points_pub_ = create_publisher<sensor_msgs::msg::PointCloud2>(
-        height_scan_points_topic_, loc_qos);
+        height_scan_points_topic_, viz_qos);
 
     if (publish_grid_map_) {
       grid_map_pub_ = create_publisher<grid_map_msgs::msg::GridMap>(
@@ -215,7 +217,7 @@ class StairElevationNode : public rclcpp::Node {
     }
     if (publish_map_cloud_) {
       map_cloud_pub_ = create_publisher<sensor_msgs::msg::PointCloud2>(
-          map_cloud_topic_, loc_qos);
+          map_cloud_topic_, viz_qos);
     }
     if (enable_slalom_matcher_) {
       slalom_poles_pub_ = create_publisher<geometry_msgs::msg::PoseArray>(
@@ -272,11 +274,11 @@ class StairElevationNode : public rclcpp::Node {
     depth_input_mode_ =
         declare_parameter<std::string>("depth_input_mode", "image");
     depth_image_topic_ = declare_parameter<std::string>(
-        "depth.image_topic", "/berxel/depth/image_raw");
+        "depth.image_topic", "/camera/camera/depth/image_rect_raw");
     depth_info_topic_ = declare_parameter<std::string>(
-        "depth.info_topic", "/berxel/depth/camera_info");
+        "depth.info_topic", "/camera/camera/depth/camera_info");
     depth_cloud_topic_ = declare_parameter<std::string>(
-        "depth.cloud_topic", "/berxel/depth/points");
+        "depth.cloud_topic", "/camera/camera/depth/color/points");
     depth_cloud_in_map_frame_ =
         declare_parameter<bool>("depth.cloud_in_map_frame", false);
 
@@ -1333,8 +1335,103 @@ class StairElevationNode : public rclcpp::Node {
                       0.5 * snap.resolution;
 
     if (publish_grid_map_ && grid_map_pub_) {
+      const std::size_t total = static_cast<std::size_t>(snap.nx) * snap.ny;
+      std::vector<float> trav_buf(total, std::numeric_limits<float>::quiet_NaN());
+      std::vector<float> env_buf(total, std::numeric_limits<float>::quiet_NaN());
+      std::vector<float> env_tmp(total, std::numeric_limits<float>::quiet_NaN());
+
+      const float inv_2res = static_cast<float>(0.5 / std::max(1e-4, snap.resolution));
+      auto isValidCell = [&](int x, int y) -> bool {
+        if (x < 0 || x >= snap.nx || y < 0 || y >= snap.ny) {
+          return false;
+        }
+        const std::size_t idx = static_cast<std::size_t>(y) * snap.nx + x;
+        return snap.validity[idx] > 0 && std::isfinite(snap.elevation[idx]);
+      };
+
+      // Pass 1: traversability (slope + step height in +/-2 cell window) & 5x5 max dilation.
+      for (int ly = 0; ly < snap.ny; ++ly) {
+        for (int lx = 0; lx < snap.nx; ++lx) {
+          const std::size_t idx = static_cast<std::size_t>(ly) * snap.nx + lx;
+          if (!isValidCell(lx, ly)) {
+            continue;
+          }
+          const float zc = snap.elevation[idx];
+          float z_min = zc;
+          float z_max = zc;
+          for (int dy = -2; dy <= 2; ++dy) {
+            for (int dx = -2; dx <= 2; ++dx) {
+              const int nx_i = lx + dx;
+              const int ny_i = ly + dy;
+              if (isValidCell(nx_i, ny_i)) {
+                const float zv = snap.elevation[static_cast<std::size_t>(ny_i) * snap.nx + nx_i];
+                z_min = std::min(z_min, zv);
+                z_max = std::max(z_max, zv);
+              }
+            }
+          }
+          env_buf[idx] = z_max;
+
+          const float z_xm = isValidCell(lx - 1, ly)
+                                 ? snap.elevation[static_cast<std::size_t>(ly) * snap.nx + (lx - 1)]
+                                 : zc;
+          const float z_xp = isValidCell(lx + 1, ly)
+                                 ? snap.elevation[static_cast<std::size_t>(ly) * snap.nx + (lx + 1)]
+                                 : zc;
+          const float z_ym = isValidCell(lx, ly - 1)
+                                 ? snap.elevation[static_cast<std::size_t>(ly - 1) * snap.nx + lx]
+                                 : zc;
+          const float z_yp = isValidCell(lx, ly + 1)
+                                 ? snap.elevation[static_cast<std::size_t>(ly + 1) * snap.nx + lx]
+                                 : zc;
+          const float gx = (z_xp - z_xm) * inv_2res;
+          const float gy = (z_yp - z_ym) * inv_2res;
+          const float grad = std::hypot(gx, gy);
+          const float dh = z_max - z_min;
+          const float cost = std::max(dh / 0.14f, grad / 0.70f);
+          trav_buf[idx] = std::clamp(1.0f - cost, 0.0f, 1.0f);
+        }
+      }
+
+      // Pass 2: 2-pass 5x5 box smoothing for smooth ETH-style draped envelope layer.
+      for (int pass = 0; pass < 2; ++pass) {
+        env_tmp = env_buf;
+        for (int ly = 0; ly < snap.ny; ++ly) {
+          for (int lx = 0; lx < snap.nx; ++lx) {
+            const std::size_t idx = static_cast<std::size_t>(ly) * snap.nx + lx;
+            if (!std::isfinite(env_buf[idx])) {
+              continue;
+            }
+            float sum = 0.0f;
+            int cnt = 0;
+            for (int dy = -2; dy <= 2; ++dy) {
+              const int yy = ly + dy;
+              if (yy < 0 || yy >= snap.ny) {
+                continue;
+              }
+              for (int dx = -2; dx <= 2; ++dx) {
+                const int xx = lx + dx;
+                if (xx < 0 || xx >= snap.nx) {
+                  continue;
+                }
+                const float v = env_buf[static_cast<std::size_t>(yy) * snap.nx + xx];
+                if (std::isfinite(v)) {
+                  sum += v;
+                  ++cnt;
+                }
+              }
+            }
+            if (cnt > 0) {
+              env_tmp[idx] = (sum / static_cast<float>(cnt)) + (pass == 1 ? 0.01f : 0.0f);
+            }
+          }
+        }
+        env_buf.swap(env_tmp);
+      }
+
       grid_map::GridMap gm(
-          {"elevation", "variance", "valid_mask", "validity", "overhang_clearance"});
+          {"elevation", "elevation_smooth", "traversability", "variance",
+           "valid_mask", "validity", "overhang_clearance"});
       gm.setFrameId(map_frame_);
       gm.setTimestamp(stamp_ns);
       gm.setGeometry(
@@ -1342,11 +1439,15 @@ class StairElevationNode : public rclcpp::Node {
           snap.resolution, grid_map::Position(snap.center_x, snap.center_y));
 
       auto& elev = gm["elevation"];
+      auto& elev_sm = gm["elevation_smooth"];
+      auto& trav = gm["traversability"];
       auto& var = gm["variance"];
       auto& vmask = gm["valid_mask"];
       auto& val = gm["validity"];
       auto& ovh = gm["overhang_clearance"];
       elev.setConstant(std::numeric_limits<float>::quiet_NaN());
+      elev_sm.setConstant(std::numeric_limits<float>::quiet_NaN());
+      trav.setConstant(std::numeric_limits<float>::quiet_NaN());
       var.setConstant(std::numeric_limits<float>::quiet_NaN());
       vmask.setConstant(0.0f);
       val.setConstant(0.0f);
@@ -1362,12 +1463,16 @@ class StairElevationNode : public rclcpp::Node {
           }
           if (snap.validity[idx] == 0 || !std::isfinite(snap.elevation[idx])) {
             elev(gm_idx(0), gm_idx(1)) = std::numeric_limits<float>::quiet_NaN();
+            elev_sm(gm_idx(0), gm_idx(1)) = std::numeric_limits<float>::quiet_NaN();
+            trav(gm_idx(0), gm_idx(1)) = std::numeric_limits<float>::quiet_NaN();
             var(gm_idx(0), gm_idx(1)) = std::numeric_limits<float>::quiet_NaN();
             vmask(gm_idx(0), gm_idx(1)) = 0.0f;
             val(gm_idx(0), gm_idx(1)) = 0.0f;
             continue;
           }
           elev(gm_idx(0), gm_idx(1)) = snap.elevation[idx];
+          elev_sm(gm_idx(0), gm_idx(1)) = env_buf[idx];
+          trav(gm_idx(0), gm_idx(1)) = trav_buf[idx];
           var(gm_idx(0), gm_idx(1)) = snap.variance[idx];
           vmask(gm_idx(0), gm_idx(1)) = 1.0f;
           val(gm_idx(0), gm_idx(1)) = static_cast<float>(snap.validity[idx]);

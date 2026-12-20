@@ -889,3 +889,60 @@ TEST(StairElevationCoreTest, KalmanProcessNoiseRecoversZDriftAndDepthZeroBorderE
   // 1 zero pixel + its 4 valid neighbors eroded = 5 pixels removed from 100 -> 95 remaining.
   EXPECT_EQ(stats.output_points, 95u);
 }
+
+TEST(StairElevationCoreTest, StaleOverhangClearedWhenGroundRises) {
+  GridConfig cfg;
+  cfg.length_x = 4.0;
+  cfg.length_y = 4.0;
+  cfg.resolution = 0.02;
+  cfg.enable_ray_cleanup = false;
+  cfg.enable_hole_fill = false;
+  cfg.enable_overhang_detection = true;
+  cfg.overhang_min_clearance = 0.18f;
+  cfg.overhang_max_clearance = 0.65f;
+  cfg.single_frame_confirm_points = 4;
+  cfg.single_frame_lidar_only = true;
+
+  RollingElevationGrid grid(cfg);
+  grid.recenter(0.0, 0.0);
+
+  // Frame 1: ground at z=0.00 and overhang crossbar at z=0.30 in cell (0.21, 0.01).
+  std::vector<PointObservation> frame1{
+      PointObservation{0.21f, 0.01f, 0.00f, 1e-4f, 1},
+      PointObservation{0.21f, 0.01f, 0.30f, 1e-4f, 1},
+  };
+  grid.integrateFrame(frame1, Eigen::Vector3f(0.0f, 0.0f, 0.35f), 0.35, 1.0);
+
+  int gx = 0, gy = 0, lx = 0, ly = 0;
+  float cl = 0.0f;
+  {
+    std::shared_lock<std::shared_mutex> lock(grid.mutex());
+    ASSERT_TRUE(grid.worldToGlobalCell(0.21, 0.01, gx, gy));
+    ASSERT_TRUE(grid.globalCellToLogical(gx, gy, lx, ly));
+    ASSERT_TRUE(grid.queryOverhangLogical(lx, ly, cl));
+    EXPECT_NEAR(cl, 0.30f, 0.01f);
+  }
+
+  // Subsequent frames: ground rises smoothly in 4cm steps (below 5cm mid_band_margin,
+  // e.g. Z drift / ramp) until c.z exceeds the old overhang_z=0.30 -> stale overhang must clear!
+  for (int step = 1; step <= 8; ++step) {
+    const float gz = 0.04f * static_cast<float>(step);
+    std::vector<PointObservation> ramp{
+        PointObservation{0.21f, 0.01f, gz, 1e-4f, 1},
+        PointObservation{0.21f, 0.01f, gz, 1e-4f, 1},
+        PointObservation{0.21f, 0.01f, gz, 1e-4f, 1},
+        PointObservation{0.21f, 0.01f, gz, 1e-4f, 1},
+    };
+    grid.integrateFrame(ramp, Eigen::Vector3f(0.0f, 0.0f, 0.35f + gz),
+                        0.35 + gz, 1.0 + 0.1 * step);
+  }
+
+  float z = 0.0f, var = 0.0f;
+  bool is_raw = false;
+  {
+    std::shared_lock<std::shared_mutex> lock(grid.mutex());
+    ASSERT_TRUE(grid.queryRawOrFilledWorld(0.21, 0.01, z, var, is_raw));
+    EXPECT_GE(z, 0.28f);
+    EXPECT_FALSE(grid.queryOverhangLogical(lx, ly, cl));
+  }
+}
