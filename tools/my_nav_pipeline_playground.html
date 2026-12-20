@@ -1,0 +1,2596 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Unitree Go2 · RC2027 2.5D 感知与规划全链路调参实验室</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    :root {
+  --background: #0f1419;
+  --foreground: #e6edf3;
+  --card: #161d24;
+  --border: rgba(230, 237, 243, 0.14);
+  --primary: #38bdf8;
+  --primary-foreground: #0b1117;
+  --secondary: #1e2730;
+  --secondary-foreground: #e6edf3;
+  --muted-foreground: #9aa7b4;
+  --code-foreground: #7dd3fc;
+  --success: #34d399;
+  --error: #f87171;
+}
+body { margin: 0; padding: 0; }
+    canvas { touch-action: none; }
+    .slider-row input[type="range"] { width: 100%; height: 6px; cursor: pointer; }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased min-h-screen">
+  <div class="max-w-[1440px] mx-auto p-3 sm:p-4 space-y-3">
+    <!-- 顶部栏 -->
+    <header class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="min-w-0">
+        <h1 class="text-base sm:text-lg font-semibold tracking-tight">Unitree Go2 · RC2027 2.5D 高程可通行性分析 → A* → B 样条 → MPPI 调参实验室</h1>
+        <p class="text-xs text-[var(--muted-foreground)] mt-0.5">
+          精细化 2.5cm 栅格（240×144）+ 方向光照山体阴影 + 实时沿线高程剖面图 ｜ 搭载等比例 Unitree Go2（705×310mm）+ Livox Mid-360 + RealSense D455 传感器模型
+        </p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <button id="btnPlay" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 transition cursor-pointer">▶ 播放 MPPI</button>
+        <button id="btnStep" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] hover:opacity-90 transition cursor-pointer">单步 +50ms</button>
+        <button id="btnResetRobot" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] hover:opacity-90 transition cursor-pointer">↺ 复位 Go2</button>
+        <button id="btnPinGhost" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] hover:opacity-90 transition cursor-pointer">📌 钉住对比残影</button>
+        <button id="btnResetParams" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] hover:opacity-90 transition cursor-pointer">恢复场景默认</button>
+      </div>
+    </header>
+
+    <!-- RC2027 场景预设 + 画布动作 -->
+    <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+      <div class="flex flex-wrap items-center gap-1.5">
+        <span class="text-[var(--muted-foreground)] font-medium mr-1">RC2027 赛场关卡:</span>
+        <button data-scene="gully_stairs" class="scene-btn px-2.5 py-1 rounded-md border border-[var(--border)] cursor-pointer transition">1. 沟壑台阶+20°坡</button>
+        <button data-scene="tires" class="scene-btn px-2.5 py-1 rounded-md border border-[var(--border)] cursor-pointer transition">2. 2×4 轮胎阵</button>
+        <button data-scene="bridge" class="scene-btn px-2.5 py-1 rounded-md border border-[var(--border)] cursor-pointer transition">3. 400mm 单木桥</button>
+        <button data-scene="stones" class="scene-btn px-2.5 py-1 rounded-md border border-[var(--border)] cursor-pointer transition">4. 梅花桩</button>
+        <button data-scene="slalom" class="scene-btn px-2.5 py-1 rounded-md border border-[var(--border)] cursor-pointer transition">5. 绕桩 φ100mm</button>
+      </div>
+      <div class="flex flex-wrap items-center gap-1.5">
+        <span class="text-[var(--muted-foreground)] font-medium mr-1">画布交互:</span>
+        <button data-tool="goal" class="tool-btn px-2 py-1 rounded-md border border-[var(--border)] cursor-pointer">设终点</button>
+        <button data-tool="obstacle" class="tool-btn px-2 py-1 rounded-md border border-[var(--border)] cursor-pointer">画障碍</button>
+        <button data-tool="erase" class="tool-btn px-2 py-1 rounded-md border border-[var(--border)] cursor-pointer">擦障碍</button>
+      </div>
+    </div>
+
+    <!-- 主体两栏 -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
+      <!-- 左侧：俯视地图 + 侧视高程剖面 + 仪表盘 -->
+      <div class="lg:col-span-8 space-y-3 min-w-0">
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3 space-y-2.5">
+          <!-- 图层切换条 -->
+          <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--border)] text-xs">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="text-[var(--muted-foreground)] font-medium">底图图层:</span>
+              <button data-layer="composite" class="layer-btn px-2 py-1 rounded-md border border-[var(--border)] cursor-pointer">综合规划视图</button>
+              <button data-layer="elevation" class="layer-btn px-2 py-1 rounded-md border border-[var(--border)] cursor-pointer">立体高程 z</button>
+              <button data-layer="terrain" class="layer-btn px-2 py-1 rounded-md border border-[var(--border)] cursor-pointer">地形语义分类</button>
+              <button data-layer="traversability" class="layer-btn px-2 py-1 rounded-md border border-[var(--border)] cursor-pointer">可通行代价</button>
+              <button data-layer="esdf" class="layer-btn px-2 py-1 rounded-md border border-[var(--border)] cursor-pointer">Signed ESDF</button>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 text-xs text-[var(--muted-foreground)]">
+              <label class="flex items-center gap-1 cursor-pointer"><input id="chkRaw" type="checkbox" checked class="accent-[var(--primary)]" />A*原始</label>
+              <label class="flex items-center gap-1 cursor-pointer"><input id="chkLos" type="checkbox" checked class="accent-[var(--primary)]" />LOS拐点</label>
+              <label class="flex items-center gap-1 cursor-pointer"><input id="chkBspline" type="checkbox" checked class="accent-[var(--primary)]" />B样条</label>
+              <label class="flex items-center gap-1 cursor-pointer"><input id="chkMppi" type="checkbox" checked class="accent-[var(--primary)]" />MPPI采样</label>
+              <label class="flex items-center gap-1 cursor-pointer"><input id="chkLabels" type="checkbox" checked class="accent-[var(--primary)]" />高度标注</label>
+            </div>
+          </div>
+
+          <!-- 对比残影差异条（钉住基线后出现） -->
+          <div id="diffBanner" class="hidden rounded-lg border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-xs flex flex-wrap items-center justify-between gap-2">
+            <div id="diffText" class="font-mono tabular-nums text-[var(--foreground)]">--</div>
+            <button id="btnClearGhost" class="text-[var(--muted-foreground)] hover:text-[var(--foreground)] underline cursor-pointer">清除残影</button>
+          </div>
+
+          <!-- 俯视高精画布 -->
+          <div class="relative w-full overflow-x-auto">
+            <canvas id="mapCanvas" class="w-full rounded-lg border border-[var(--border)] block cursor-crosshair"></canvas>
+          </div>
+
+          <!-- 实时沿线高程剖面图（侧视） -->
+          <div class="space-y-1">
+            <div class="flex flex-wrap items-center justify-between text-xs text-[var(--muted-foreground)]">
+              <span class="font-medium">侧视实时高程剖面图（沿 B 样条路径切片，显示台阶落差 / 20°斜坡 / 轮胎弧顶 / Go2 俯仰姿态）</span>
+              <span id="elevScaleText" class="font-mono tabular-nums">z: -0.35m (深坑) → 0.00m (平地) → +0.12 / +0.24 / +0.36m → +0.55m (挡墙)</span>
+            </div>
+            <canvas id="profileCanvas" class="w-full rounded-lg border border-[var(--border)] block" style="height:128px"></canvas>
+          </div>
+
+          <!-- 图例与悬浮探针 -->
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+            <div class="flex flex-wrap items-center gap-2.5 text-[var(--muted-foreground)]">
+              <span class="flex items-center gap-1"><span class="inline-block w-2.5 h-2.5 rounded-sm" style="background:#38bdf8"></span>A*/B样条/斜坡</span>
+              <span class="flex items-center gap-1"><span class="inline-block w-2.5 h-2.5 rounded-sm" style="background:#f59e0b"></span>LOS拐点</span>
+              <span class="flex items-center gap-1"><span class="inline-block w-2.5 h-2.5 rounded-sm" style="background:#22c55e"></span>MPPI优轨</span>
+              <span class="flex items-center gap-1"><span class="inline-block w-2.5 h-2.5 rounded-sm" style="background:#ef4444"></span>膨胀禁行线</span>
+              <span class="flex items-center gap-1"><span class="inline-block w-2.5 h-2.5 rounded-sm" style="background:#a855f7"></span>STAIR台阶</span>
+              <span class="flex items-center gap-1"><span class="inline-block w-2.5 h-2.5 rounded-sm" style="background:#f97316"></span>ROUGH轮胎/桩</span>
+            </div>
+            <div id="hoverProbe" class="font-mono tabular-nums text-[var(--foreground)]">悬停俯视图查看单格精确高程 / 地形 / ESDF / 代价</div>
+          </div>
+        </div>
+
+        <!-- 实时指标仪表盘 -->
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+          <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-2.5">
+            <div class="text-[var(--muted-foreground)]">导航状态 / Go2 脚下</div>
+            <div id="statState" class="font-mono font-semibold text-sm mt-1">--</div>
+            <div id="statTerrain" class="text-[var(--muted-foreground)] font-mono mt-0.5">--</div>
+          </div>
+          <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-2.5">
+            <div class="text-[var(--muted-foreground)]">全局 A* / LOS / B样条</div>
+            <div id="statPlan" class="font-mono font-semibold text-sm mt-1">--</div>
+            <div id="statPlanDetail" class="text-[var(--muted-foreground)] font-mono mt-0.5">--</div>
+          </div>
+          <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-2.5">
+            <div class="text-[var(--muted-foreground)]">MPPI 输出速度</div>
+            <div id="statVel" class="font-mono font-semibold text-sm mt-1">--</div>
+            <div id="statSpeedCap" class="text-[var(--muted-foreground)] font-mono mt-0.5">--</div>
+          </div>
+          <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-2.5">
+            <div class="text-[var(--muted-foreground)]">MPPI 有效样本 ESS / λ</div>
+            <div id="statEss" class="font-mono font-semibold text-sm mt-1">--</div>
+            <div id="statCollision" class="text-[var(--muted-foreground)] font-mono mt-0.5">--</div>
+          </div>
+        </div>
+
+        <!-- 场景教学提示卡 -->
+        <div id="sceneHint" class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3 text-xs leading-relaxed text-[var(--muted-foreground)]"></div>
+      </div>
+
+      <!-- 右侧：四工位调参面板 -->
+      <aside class="lg:col-span-4 bg-[var(--card)] border border-[var(--border)] rounded-xl p-3 space-y-3 min-w-0">
+        <!-- 一键直观对比实验 -->
+        <div id="expBar" class="rounded-lg border border-[var(--border)] bg-[var(--background)] p-2 space-y-1.5 text-xs">
+          <div class="font-medium text-[var(--foreground)]">⚡ 一键直观对比（自动钉住粉红残影 + 拉偏参数）</div>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button data-exp="h_max_kill" class="exp-btn px-2 py-1 rounded-md border border-[var(--border)] bg-[var(--secondary)] text-[var(--secondary-foreground)] hover:opacity-90 cursor-pointer text-left">1. 台阶变死墙 <code class="text-[var(--code-foreground)]">h_max→0.10</code></button>
+            <button data-exp="trav_detour" class="exp-btn px-2 py-1 rounded-md border border-[var(--border)] bg-[var(--secondary)] text-[var(--secondary-foreground)] hover:opacity-90 cursor-pointer text-left">2. 爬阶变绕平地 <code class="text-[var(--code-foreground)]">trav→5.5</code></button>
+            <button data-exp="los_cut" class="exp-btn px-2 py-1 rounded-md border border-[var(--border)] bg-[var(--secondary)] text-[var(--secondary-foreground)] hover:opacity-90 cursor-pointer text-left">3. LOS 切台阶 <code class="text-[var(--code-foreground)]">los→0.95</code></button>
+            <button data-exp="bridge_block" class="exp-btn px-2 py-1 rounded-md border border-[var(--border)] bg-[var(--secondary)] text-[var(--secondary-foreground)] hover:opacity-90 cursor-pointer text-left">4. 单木桥封死 <code class="text-[var(--code-foreground)]">r→0.22</code></button>
+            <button data-exp="mppi_jitter" class="exp-btn px-2 py-1 rounded-md border border-[var(--border)] bg-[var(--secondary)] text-[var(--secondary-foreground)] hover:opacity-90 cursor-pointer text-left">5. 采样锯齿抖动 <code class="text-[var(--code-foreground)]">α→0.0</code></button>
+            <button data-exp="stair_hesitate" class="exp-btn px-2 py-1 rounded-md border border-[var(--border)] bg-[var(--secondary)] text-[var(--secondary-foreground)] hover:opacity-90 cursor-pointer text-left">6. 台阶前停滞 <code class="text-[var(--code-foreground)]">w→18</code></button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-4 gap-1 bg-[var(--background)] p-1 rounded-lg border border-[var(--border)] text-xs">
+          <button data-tab="elev" class="tab-btn py-1.5 px-1 rounded-md font-medium cursor-pointer transition">1.高程</button>
+          <button data-tab="astar" class="tab-btn py-1.5 px-1 rounded-md font-medium cursor-pointer transition">2.A*/ESDF</button>
+          <button data-tab="bspline" class="tab-btn py-1.5 px-1 rounded-md font-medium cursor-pointer transition">3.B样条</button>
+          <button data-tab="mppi" class="tab-btn py-1.5 px-1 rounded-md font-medium cursor-pointer transition">4.MPPI</button>
+        </div>
+
+        <!-- Tab 1: 高程可通行性 -->
+        <div id="panel-elev" class="tab-panel space-y-3 text-xs">
+          <div class="text-[var(--muted-foreground)] pb-1 border-b border-[var(--border)]">
+            工位 1：高程预处理与双尺度/双聚类判据（<code class="text-[var(--code-foreground)]">ElevationCostmapConfig</code>）
+          </div>
+          <div class="slider-row space-y-1">
+            <div class="flex justify-between"><span>最大允许单步高差 <code class="text-[var(--code-foreground)]">h_max</code></span><span id="val_h_max" class="font-mono font-semibold"></span></div>
+            <input id="p_h_max" type="range" min="0.04" max="0.32" step="0.01" class="accent-[var(--primary)]" />
+            <div class="text-[var(--muted-foreground)]">调小(&lt;0.12)会把 12cm 台阶判成黑墙；绕桩需压到 0.07 防误跨。</div>
+          </div>
+          <div class="slider-row space-y-1">
+            <div class="flex justify-between"><span>平地/缓坡高差界限 <code class="text-[var(--code-foreground)]">h_flat</code></span><span id="val_h_flat" class="font-mono font-semibold"></span></div>
+            <input id="p_h_flat" type="range" min="0.02" max="0.10" step="0.01" class="accent-[var(--primary)]" />
+            <div class="text-[var(--muted-foreground)]">小于此值按斜坡算（20°坡在 8cm 窗内约 5.8cm），否则进台阶双聚类。</div>
+          </div>
+          <div class="slider-row space-y-1">
+            <div class="flex justify-between"><span>允许最大坡度 <code class="text-[var(--code-foreground)]">max_slope_deg</code></span><span id="val_max_slope_deg" class="font-mono font-semibold"></span></div>
+            <input id="p_max_slope_deg" type="range" min="15" max="48" step="1" class="accent-[var(--primary)]" />
+            <div class="text-[var(--muted-foreground)]">连续斜坡最大倾角（默认 ~32°），低于 20° 会把斜坡判成死墙。</div>
+          </div>
+          <div class="slider-row space-y-1">
+            <div class="flex justify-between"><span>复杂可踏区软代价 <code class="text-[var(--code-foreground)]">rough_cost</code></span><span id="val_rough_cost" class="font-mono font-semibold"></span></div>
+            <input id="p_rough_cost" type="range" min="0.20" max="0.95" step="0.05" class="accent-[var(--primary)]" />
+            <div class="text-[var(--muted-foreground)]">轮胎阵 / 梅花桩 / 单木桥的软代价：越高越倾向于绕行。</div>
+          </div>
+          <div class="space-y-2 pt-1 border-t border-[var(--border)]">
+            <label class="flex items-center justify-between cursor-pointer">
+              <span>对侧支撑保边补洞 <code class="text-[var(--code-foreground)]">enable_hole_fill</code></span>
+              <input id="p_hole_fill" type="checkbox" class="accent-[var(--primary)] w-4 h-4" />
+            </label>
+            <label class="flex items-center justify-between cursor-pointer">
+              <span>清理孤立单格致命噪点 <code class="text-[var(--code-foreground)]">despike_lethal</code></span>
+              <input id="p_despike" type="checkbox" class="accent-[var(--primary)] w-4 h-4" />
+            </label>
+            <label class="flex items-center justify-between cursor-pointer">
+              <span>放行低矮不规则区为 ROUGH <code class="text-[var(--code-foreground)]">allow_rough</code></span>
+              <input id="p_allow_rough" type="checkbox" class="accent-[var(--primary)] w-4 h-4" />
+            </label>
+            <label class="flex items-center justify-between cursor-pointer">
+              <span>长边虚拟挡墙 (强制短边进出) <code class="text-[var(--code-foreground)]">side_walls</code></span>
+              <input id="p_side_walls" type="checkbox" class="accent-[var(--primary)] w-4 h-4" />
+            </label>
+          </div>
+        </div>
+
+        <!-- Tab 2: ESDF & A* -->
+        <div id="panel-astar" class="tab-panel hidden space-y-3 text-xs">
+          <div class="text-[var(--muted-foreground)] pb-1 border-b border-[var(--border)]">
+            工位 2：Signed ESDF 膨胀与势场地形 A* + 防切台阶 LOS（<code class="text-[var(--code-foreground)]">AStarConfig</code>）
+          </div>
+          <div class="slider-row space-y-1">
+            <div class="flex justify-between"><span>A* 等效规划半径 <code class="text-[var(--code-foreground)]">robot_radius</code></span><span id="val_robot_radius" class="font-mono font-semibold"></span></div>
+            <input id="p_robot_radius" type="range" min="0.08" max="0.40" step="0.01" class="accent-[var(--primary)]" />
+            <div class="text-[var(--muted-foreground)]">单木桥净宽 0.40m，≥0.20m 时红线立刻封桥；梅花桩缩至 0.12m。</div>
+          </div>
+          <div class="grid grid-cols-2 gap-2 pt-1 border-t border-[var(--border)]">
+            <div class="slider-row space-y-1">
+              <div class="flex justify-between"><span>Go2 包络长 <code class="text-[var(--code-foreground)]">fp_len</code></span><span id="val_fp_len" class="font-mono font-semibold"></span></div>
+              <input id="p_fp_len" type="range" min="0.40" max="0.90" step="0.02" class="accent-[var(--primary)]" />
+            </div>
+            <div class="slider-row space-y-1">
+              <div class="flex justify-between"><span>Go2 包络宽 <code class="text-[var(--code-foreground)]">fp_wid</code></span><span id="val_fp_wid" class="font-mono font-semibold"></span></div>
+              <input id="p_fp_wid" type="range" min="0.16" max="0.50" step="0.02" class="accent-[var(--primary)]" />
+            </div>
+          </div>
+          <div class="text-[var(--muted-foreground)] -mt-1">MPPI 局部控制使用该 SE(2) 旋转矩形多边形（四边采样+中心共 11 点）与 Signed ESDF 做真碰撞检测。</div>
+          <div class="slider-row space-y-1">
+            <div class="flex justify-between"><span>人工势场推墙权重 <code class="text-[var(--code-foreground)]">pf_weight</code></span><span id="val_pf_weight" class="font-mono font-semibold"></span></div>
+            <input id="p_pf_weight" type="range" min="0.0" max="2.5" step="0.05" class="accent-[var(--primary)]" />
+            <div class="text-[var(--muted-foreground)]">越大越爱沿通道正中走；设 0 则贴墙角走最短路。</div>
+          </div>
+          <div class="slider-row space-y-1">
+            <div class="flex justify-between"><span>地形软代价权重 <code class="text-[var(--code-foreground)]">trav_weight</code></span><span id="val_trav_weight" class="font-mono font-semibold"></span></div>
+            <input id="p_trav_weight" type="range" min="0.0" max="8.0" step="0.1" class="accent-[var(--primary)]" />
+            <div class="text-[var(--muted-foreground)]">在场景 1 拖动：小值直爬台阶+20°坡，大值自动绕下方平地！</div>
+          </div>
+          <div class="slider-row space-y-1">
+            <div class="flex justify-between"><span>LOS 防切台阶容差 <code class="text-[var(--code-foreground)]">los_max_trav_inc</code></span><span id="val_los_trav" class="font-mono font-semibold"></span></div>
+            <input id="p_los_trav" type="range" min="0.02" max="1.00" step="0.02" class="accent-[var(--primary)]" />
+            <div class="text-[var(--muted-foreground)]">调大到 0.8+：原本绕平地的路会被 LOS 拉直强行切进台阶！</div>
+          </div>
+        </div>
+
+        <!-- Tab 3: B 样条 -->
+        <div id="panel-bspline" class="tab-panel hidden space-y-3 text-xs">
+          <div class="text-[var(--muted-foreground)] pb-1 border-b border-[var(--border)]">
+            工位 3：均匀三次 B 样条多目标“拔河”优化（<code class="text-[var(--code-foreground)]">BSplineOptimizerConfig</code>）
+          </div>
+          <div class="slider-row space-y-1">
+            <div class="flex justify-between"><span>ESDF 弹簧起推距离 <code class="text-[var(--code-foreground)]">obstacle_dist</code></span><span id="val_obs_dist" class="font-mono font-semibold"></span></div>
+            <input id="p_obs_dist" type="range" min="0.15" max="0.80" step="0.02" class="accent-[var(--primary)]" />
+            <div class="text-[var(--muted-foreground)]">曲线进入此距离内即受 ESDF 梯度往外推。</div>
+          </div>
+          <div class="slider-row space-y-1">
+            <div class="flex justify-between"><span>墙壁推力权重 <code class="text-[var(--code-foreground)]">lambda_distance</code></span><span id="val_lam_dist" class="font-mono font-semibold"></span></div>
+            <input id="p_lam_dist" type="range" min="0.0" max="15.0" step="0.5" class="accent-[var(--primary)]" />
+            <div class="text-[var(--muted-foreground)]">推离墙角的力量；为 0 时平滑橡皮筋易把弯角拉进障碍。</div>
+          </div>
+          <div class="slider-row space-y-1">
+            <div class="flex justify-between"><span>二阶平滑拉直力 <code class="text-[var(--code-foreground)]">lambda_smooth</code></span><span id="val_lam_smooth" class="font-mono font-semibold"></span></div>
+            <input id="p_lam_smooth" type="range" min="0.1" max="6.0" step="0.1" class="accent-[var(--primary)]" />
+            <div class="text-[var(--muted-foreground)]">越大曲线越圆顺，过大会与墙壁推力打架。</div>
+          </div>
+          <div class="slider-row space-y-1">
+            <div class="flex justify-between"><span>2.5D 地形滑梯力 <code class="text-[var(--code-foreground)]">lambda_trav</code></span><span id="val_lam_trav" class="font-mono font-semibold"></span></div>
+            <input id="p_lam_trav" type="range" min="0.0" max="3.0" step="0.05" class="accent-[var(--primary)]" />
+            <div class="text-[var(--muted-foreground)]">沿可通行梯度把样条轻推向更平坦区域。</div>
+          </div>
+        </div>
+
+        <!-- Tab 4: MPPI -->
+        <div id="panel-mppi" class="tab-panel hidden space-y-3 text-xs">
+          <div class="text-[var(--muted-foreground)] pb-1 border-b border-[var(--border)]">
+            工位 4：20Hz MPPI 动力学采样与自适应温度控制（<code class="text-[var(--code-foreground)]">MPPIConfig</code>）
+          </div>
+          <div class="slider-row space-y-1">
+            <div class="flex justify-between"><span>转向探索方差 <code class="text-[var(--code-foreground)]">wz_std</code></span><span id="val_wz_std" class="font-mono font-semibold"></span></div>
+            <input id="p_wz_std" type="range" min="0.10" max="1.00" step="0.05" class="accent-[var(--primary)]" />
+            <div class="text-[var(--muted-foreground)]">采样束展开宽度：太大容易抖，太小急弯转不过来。</div>
+          </div>
+          <div class="slider-row space-y-1">
+            <div class="flex justify-between"><span>AR(1) 平滑系数 <code class="text-[var(--code-foreground)]">wz_alpha</code></span><span id="val_wz_alpha" class="font-mono font-semibold"></span></div>
+            <input id="p_wz_alpha" type="range" min="0.0" max="0.95" step="0.02" class="accent-[var(--primary)]" />
+            <div class="text-[var(--muted-foreground)]">0 为独立白噪声（锯齿抖）；0.88 采出来的轨迹天生圆滑。</div>
+          </div>
+          <div class="slider-row space-y-1">
+            <div class="flex justify-between"><span>目标有效样本比 <code class="text-[var(--code-foreground)]">target_ess_ratio</code></span><span id="val_ess_ratio" class="font-mono font-semibold"></span></div>
+            <input id="p_ess_ratio" type="range" min="0.05" max="0.75" step="0.05" class="accent-[var(--primary)]" />
+            <div class="text-[var(--muted-foreground)]">二分法自动调温度 λ，决定前百分之多少的优轨参与加权。</div>
+          </div>
+          <div class="slider-row space-y-1">
+            <div class="flex justify-between"><span>ESDF 排斥安全距 <code class="text-[var(--code-foreground)]">esdf_safe_dist</code></span><span id="val_esdf_safe" class="font-mono font-semibold"></span></div>
+            <input id="p_esdf_safe" type="range" min="0.12" max="0.60" step="0.02" class="accent-[var(--primary)]" />
+            <div class="text-[var(--muted-foreground)]">单木桥若拉到 0.38，Go2 在桥头会被两侧斥力顶得徘徊！</div>
+          </div>
+          <div class="slider-row space-y-1">
+            <div class="flex justify-between"><span>横向贴线权重 <code class="text-[var(--code-foreground)]">lateral_err_w</code></span><span id="val_lat_w" class="font-mono font-semibold"></span></div>
+            <input id="p_lat_w" type="range" min="2.0" max="40.0" step="1.0" class="accent-[var(--primary)]" />
+            <div class="text-[var(--muted-foreground)]">越高越紧贴 B 样条中心线（过桥/绕桩不切内角）。</div>
+          </div>
+          <div class="slider-row space-y-1">
+            <div class="flex justify-between"><span>地形软代价权重 <code class="text-[var(--code-foreground)]">trav_weight</code></span><span id="val_mppi_trav" class="font-mono font-semibold"></span></div>
+            <input id="p_mppi_trav" type="range" min="0.0" max="20.0" step="0.5" class="accent-[var(--primary)]" />
+            <div class="text-[var(--muted-foreground)]">正常 0.8~1.5；拉高到 14+ 可故意复现“台阶前犹豫停滞”现象！</div>
+          </div>
+          <div class="slider-row space-y-1">
+            <div class="flex justify-between"><span>台阶/崎岖限速 <code class="text-[var(--code-foreground)]">stair_max_vx</code></span><span id="val_stair_vx" class="font-mono font-semibold"></span></div>
+            <input id="p_stair_vx" type="range" min="0.12" max="0.90" step="0.02" class="accent-[var(--primary)]" />
+            <div class="text-[var(--muted-foreground)]">检测到前方 0.45m 有 STAIR/ROUGH 时自动钳位速度。</div>
+          </div>
+          <div class="slider-row space-y-1">
+            <div class="flex justify-between"><span>过弯自动降速 <code class="text-[var(--code-foreground)]">curvature_gain</code></span><span id="val_curv_gain" class="font-mono font-semibold"></span></div>
+            <input id="p_curv_gain" type="range" min="0.0" max="3.5" step="0.1" class="accent-[var(--primary)]" />
+            <div class="text-[var(--muted-foreground)]">绕桩 S 弯太快外甩时调大，急弯自动收油。</div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+<script>
+(() => {
+  // ===== 常量与高分辨率栅格（2.5cm，6.0m x 3.6m）=====
+  const T_UNKNOWN = 0, T_FLAT = 1, T_SLOPE = 2, T_STAIR = 3, T_LETHAL = 4, T_ROUGH = 5;
+  const TERRAIN_NAMES = ['UNKNOWN', 'FLAT 平地', 'SLOPE 斜坡', 'STAIR 台阶', 'LETHAL 致命墙', 'ROUGH 可踏崎岖'];
+  const W = 240, H = 144, RES = 0.025;
+  const MAP_W_M = W * RES, MAP_H_M = H * RES;
+
+  // Go2 真实物理外廓（705mm x 310mm）
+  const GO2_LEN = 0.705, GO2_WID = 0.310;
+
+  // 确定性伪随机
+  let rngSeed = 42;
+  function randNormal() {
+    rngSeed = (rngSeed * 1664525 + 1013904223) >>> 0;
+    const u1 = Math.max(1e-7, rngSeed / 4294967296);
+    rngSeed = (rngSeed * 1664525 + 1013904223) >>> 0;
+    const u2 = rngSeed / 4294967296;
+    return Math.sqrt(-2.0 * Math.log(u1)) * Math.cos(2.0 * Math.PI * u2);
+  }
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  function normAngle(a) {
+    while (a > Math.PI) a -= 2 * Math.PI;
+    while (a < -Math.PI) a += 2 * Math.PI;
+    return a;
+  }
+
+  // ===== 5 个 RC2027 1:1 精细场景 =====
+  const SCENES = {
+    gully_stairs: {
+      name: '1. 沟壑台阶+20°坡',
+      start: { x: 0.75, y: 1.95, yaw: 0.0 },
+      goal: { x: 5.20, y: 1.95 },
+      zone: null,
+      labels: [
+        { x: 1.94, y: 2.38, text: '+0.12m', sub: '320mm踏' },
+        { x: 2.26, y: 2.38, text: '+0.24m', sub: '320mm踏' },
+        { x: 2.82, y: 2.38, text: '+0.36m 顶平台', sub: '800mm' },
+        { x: 3.72, y: 2.38, text: '20° 斜坡 → 0m', sub: '长990mm' },
+        { x: 3.00, y: 0.65, text: '平地绕行通道 (z=0.00m)', sub: '' }
+      ],
+      mustReach: [],
+      defaults: {
+        h_max: 0.24, h_flat: 0.06, max_slope_deg: 32, rough_cost: 0.80,
+        hole_fill: true, despike: true, allow_rough: false, side_walls: false,
+        robot_radius: 0.22, fp_len: 0.72, fp_wid: 0.34, pf_weight: 0.65, trav_weight: 1.0, los_trav: 0.15,
+        obs_dist: 0.42, lam_dist: 5.0, lam_smooth: 1.0, lam_trav: 0.30,
+        wz_std: 0.45, wz_alpha: 0.88, ess_ratio: 0.30, esdf_safe: 0.34,
+        lat_w: 16.0, mppi_trav: 1.2, stair_vx: 0.35, curv_gain: 1.2, max_vx: 0.80
+      },
+      hint: '💡 <b>RC2027 沟壑台阶+20°斜坡（1:1 尺寸）</b>：左起 2 级 <code>120mm×320mm</code> 台阶（<code>+0.12m → +0.24m</code>），接 <code>800mm</code> <code>+0.36m</code> 顶平台，再沿 <code>20°</code> 斜坡（长 <code>990mm</code>）顺滑落回地面；下方留平地绕行道。<b>必做实验</b>：① 切「立体高程 z」并观察下方侧视剖面图里的逐级高度阶梯；② 把 <code>trav_weight</code> 拉到 <code>4.0+</code>，看 A* 自动绕走下方平地；③ 把 <code>los_max_trav_inc</code> 拉到 <code>0.9</code>，亲眼看传统 LOS 怎么破坏绕行！'
+    },
+    tires: {
+      name: '2. 2×4 轮胎阵',
+      start: { x: 0.80, y: 1.80, yaw: 0.0 },
+      goal: { x: 5.20, y: 1.80 },
+      zone: { x0: 1.85, y0: 1.20, x1: 4.15, y1: 2.40 },
+      labels: [
+        { x: 3.00, y: 2.38, text: '165/70R13 空心轮胎阵 (2×4)', sub: 'OD550 / ID330 / h=165mm' }
+      ],
+      mustReach: [],
+      defaults: {
+        h_max: 0.24, h_flat: 0.05, max_slope_deg: 32, rough_cost: 0.78,
+        hole_fill: true, despike: true, allow_rough: true, side_walls: true,
+        robot_radius: 0.20, fp_len: 0.70, fp_wid: 0.32, pf_weight: 0.70, trav_weight: 1.0, los_trav: 0.15,
+        obs_dist: 0.34, lam_dist: 4.0, lam_smooth: 1.0, lam_trav: 0.15,
+        wz_std: 0.40, wz_alpha: 0.88, ess_ratio: 0.30, esdf_safe: 0.28,
+        lat_w: 18.0, mppi_trav: 1.0, stair_vx: 0.22, curv_gain: 1.2, max_vx: 0.55
+      },
+      hint: '💡 <b>RC2027 2×4 轮胎阵（165/70R13，2.5cm 高精环面）</b>：外径 <code>550mm</code>、内径 <code>330mm</code>、胎高 <code>165mm</code>。外墙特意退离胎缘 <code>0.15m</code>，避免硬墙污染轮胎高程窗；膨胀区改用半透明红膜，<b>8 只空心轮胎轮廓全程清晰可见、绝不被膨胀吞掉</b>！① 关闭 <code>allow_rough</code>：轮胎阵瞬间全变 LETHAL 黑墙、A* 失败；② 重新打开后点击「▶ 播放 MPPI」，看 Go2 穿过轮胎拱顶时自动限速到 <code>0.22 m/s</code> 并在剖面图上起伏！'
+    },
+    bridge: {
+      name: '3. 400mm 单木桥',
+      start: { x: 0.75, y: 1.80, yaw: 0.0 },
+      goal: { x: 5.20, y: 1.80 },
+      zone: { x0: 1.50, y0: 1.60, x1: 4.50, y1: 2.00 },
+      labels: [
+        { x: 3.00, y: 2.22, text: '400mm 窄桥 (z=+0.10m)', sub: '两侧 -0.35m 深坑' },
+        { x: 3.00, y: 1.32, text: '深坑 -0.35m', sub: '严禁掉桥' }
+      ],
+      mustReach: [],
+      defaults: {
+        h_max: 0.16, h_flat: 0.05, max_slope_deg: 32, rough_cost: 0.45,
+        hole_fill: true, despike: true, allow_rough: true, side_walls: true,
+        robot_radius: 0.10, fp_len: 0.52, fp_wid: 0.20, pf_weight: 1.20, trav_weight: 0.8, los_trav: 0.15,
+        obs_dist: 0.22, lam_dist: 5.0, lam_smooth: 1.0, lam_trav: 0.15,
+        wz_std: 0.30, wz_alpha: 0.90, ess_ratio: 0.35, esdf_safe: 0.16,
+        lat_w: 32.0, mppi_trav: 0.8, stair_vx: 0.25, curv_gain: 1.5, max_vx: 0.45
+      },
+      hint: '💡 <b>RC2027 单木桥（长 3000mm × 宽 400mm × 高 100mm）</b>：桥面 <code>+0.10m</code>，两侧深坑 <code>-0.35m</code>（总落差 45cm，剖面图一目了然）。① 把 <code>robot_radius</code> 调回默认 <code>0.22m</code>：红线瞬间把 400mm 桥面挤死、规划失败！② 调回 <code>0.10m</code> 桥面重新打通。③ 把 <code>esdf_safe_dist</code> 调大到 <code>0.38m</code> 播放：观察 Go2 在桥头被两侧排斥力顶得不敢上桥。'
+    },
+    stones: {
+      name: '4. 梅花桩',
+      start: { x: 0.70, y: 1.80, yaw: 0.0 },
+      goal: { x: 5.30, y: 1.80 },
+      zone: { x0: 1.25, y0: 1.38, x1: 4.75, y1: 2.22 },
+      labels: [
+        { x: 1.65, y: 2.40, text: '平台 800×800', sub: '+0.10m' },
+        { x: 3.00, y: 2.40, text: '梅花桩 200×200×100mm (总长3500mm)', sub: '双排交错 / 间距400 & 200 / 首块距台100 & 400' },
+        { x: 4.35, y: 2.40, text: '平台 800×800', sub: '+0.10m' }
+      ],
+      mustReach: [],
+      waypoints: [],
+      defaults: {
+        h_max: 0.20, h_flat: 0.05, max_slope_deg: 32, rough_cost: 0.78,
+        hole_fill: true, despike: true, allow_rough: true, side_walls: true,
+        robot_radius: 0.12, fp_len: 0.56, fp_wid: 0.24, pf_weight: 0.85, trav_weight: 0.9, los_trav: 0.15,
+        obs_dist: 0.28, lam_dist: 4.5, lam_smooth: 1.0, lam_trav: 0.15,
+        wz_std: 0.36, wz_alpha: 0.88, ess_ratio: 0.30, esdf_safe: 0.18,
+        lat_w: 22.0, mppi_trav: 0.9, stair_vx: 0.20, curv_gain: 1.3, max_vx: 0.42
+      },
+      hint: '💡 <b>RC2027 梅花桩（规则 PDF 第 7 页 1:1 复原）</b>：两侧 <code>800×800×100mm</code> 平台（总长 <code>3500mm</code>），中间 6 块 <code>200×200×100mm</code> 绿色方块在平地 <code>z=0</code> 上交错排列（首块距左平台 <code>100mm / 400mm</code>，同排净距 <code>400mm</code>，两排间距 <code>200mm</code>，整体中心对称）。没有假深坑和模糊橙泥，每个方桩边界锐利可见；Go2 按足端包络 <code>0.56×0.24m</code> 限速 <code>0.20 m/s</code> 稳步通过并交由运控逐桩落脚。'
+    },
+    slalom: {
+      name: '5. 绕桩 φ100mm',
+      start: { x: 1.10, y: 0.90, yaw: 0.70 },
+      goal: { x: 4.25, y: 3.10 },
+      zone: null,
+      labels: [
+        { x: 2.90, y: 0.16, text: 'L形绕桩 6 根 φ100×h100mm（中心距900mm）', sub: '起点→S弯1..13→拐角必达→终点' }
+      ],
+      mustReach: [
+        { x: 1.15, y: 0.90 },
+        { x: 4.55, y: 0.60 },
+        { x: 4.25, y: 3.10 }
+      ],
+      // 按规则顺序的 S 弯引导航点（绕过每一根竖桩并穿过拐角 φ300mm 必达区）
+      waypoints: [
+        { x: 1.55, y: 1.42 },
+        { x: 2.00, y: 0.90 },
+        { x: 2.45, y: 0.38 },
+        { x: 2.90, y: 0.90 },
+        { x: 3.35, y: 1.42 },
+        { x: 3.80, y: 0.90 },
+        { x: 3.92, y: 0.44 },
+        { x: 4.55, y: 0.60 },
+        { x: 4.78, y: 1.35 },
+        { x: 3.72, y: 1.80 },
+        { x: 4.25, y: 2.25 },
+        { x: 4.78, y: 2.70 },
+        { x: 4.25, y: 3.10 }
+      ],
+      defaults: {
+        h_max: 0.07, h_flat: 0.04, max_slope_deg: 30, rough_cost: 0.80,
+        hole_fill: true, despike: false, allow_rough: false, side_walls: false,
+        robot_radius: 0.21, fp_len: 0.72, fp_wid: 0.34, pf_weight: 1.05, trav_weight: 1.0, los_trav: 0.15,
+        obs_dist: 0.34, lam_dist: 6.0, lam_smooth: 0.9, lam_trav: 0.20,
+        wz_std: 0.65, wz_alpha: 0.86, ess_ratio: 0.30, esdf_safe: 0.28,
+        lat_w: 28.0, mppi_trav: 1.5, stair_vx: 0.35, curv_gain: 2.2, max_vx: 0.60
+      },
+      hint: '💡 <b>RC2027 L 形绕桩（规则 PDF 第 5 页 1:1 复原）</b>：已修复“竖桩被 8cm 窗口二次膨胀”导致起点撞红圈的问题，每根竖桩只占真实 <code>φ110mm</code> 核心；同时改为<b>分段 LOS + 紧凑锚绳 B 样条 + 单调进度 MPPI</b>，严格沿 <b>1→13 号 S 弯门点</b>绕过全部 6 根桩并经过拐角 <code>φ300mm</code> 必达区，绝不偷懒抄平地！点击终点必达圈附近会保留 S 弯，点其他空白处才切换自由导航。'
+    }
+  };
+
+  // ===== 状态变量 =====
+  let curScene = 'gully_stairs';
+  let curLayer = 'composite';
+  let curTool = 'goal';
+  let P = { ...SCENES.gully_stairs.defaults };
+
+  const rawElev = new Float32Array(W * H);
+  const rawValid = new Uint8Array(W * H);
+  const userWall = new Uint8Array(W * H);
+  const cleanElev = new Float32Array(W * H);
+  const cleanValid = new Uint8Array(W * H);
+  const hillshade = new Float32Array(W * H);
+  const occupancy = new Uint8Array(W * H);
+  const terrain = new Uint8Array(W * H);
+  const trav = new Float32Array(W * H);
+  const esdf = new Float32Array(W * H);
+  const signedEsdf = new Float32Array(W * H);
+
+  let robot = { x: 0.75, y: 1.95, yaw: 0.0, vx: 0.0, wz: 0.0 };
+  let goal = { x: 5.20, y: 1.95 };
+  let activeWaypoints = [];
+  let go2MinEsdf = 1.0;
+  let gaitPhase = 0.0;
+  let hoverWorld = null;
+  let rawPath = [], losPath = [], bsplinePath = [], activePath = [];
+  let planTimeMs = 0, navState = 'IDLE';
+
+  // 持久离屏背景栅格缓存（拖动播放 60fps 丝滑）
+  const bgCanvas = document.createElement('canvas');
+  bgCanvas.width = W; bgCanvas.height = H;
+  const bgCtx = bgCanvas.getContext('2d');
+  let dirtyBg = true;
+  let lastThemeLight = null;
+
+  // MPPI 状态
+  const MPPI_B = 120, MPPI_T = 28, MPPI_DT = 0.05;
+  let nomVx = new Float64Array(MPPI_T);
+  let nomWz = new Float64Array(MPPI_T);
+  let lastRollouts = [];
+  let predictedPts = [];
+  let lastEss = 0, lastTemp = 0.7, lastCollidedRatio = 0, lastSpeedLimited = false;
+  let lastProg = 0;
+  let previewCmd = { vx: 0, wz: 0 };
+  let drivenTrail = [];
+  let ghostSnap = null;
+  let playing = false, rafTimer = null;
+
+  // ===== 1. 构造高精 2.5cm RC2027 赛场地形 =====
+  function buildSceneElevation(sceneKey) {
+    userWall.fill(0);
+    rawElev.fill(0.0);
+    rawValid.fill(2);
+
+    // 外边框 1 格护墙
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        if (x === 0 || x === W - 1 || y === 0 || y === H - 1) {
+          rawElev[y * W + x] = 0.55;
+        }
+      }
+    }
+
+    let s = 202701;
+    const rnd = () => { s = (s * 1103515245 + 12345) & 0x7fffffff; return s / 0x7fffffff; };
+
+    if (sceneKey === 'gully_stairs') {
+      // RC2027 沟壑组合：2 级台阶 (120mm x 320mm) + 800mm 顶平台 (+0.36m) + 20° 缓坡 (长 990mm)
+      const slopeLen = 0.36 / Math.tan(20 * Math.PI / 180); // ~0.989m
+      const xStep1 = 1.78, xStep2 = 2.10, xPlat = 2.42, xSlope0 = 3.22, xSlope1 = 3.22 + slopeLen;
+      for (let y = 1; y < H - 1; y++) {
+        const wy = (y + 0.5) * RES;
+        for (let x = 1; x < W - 1; x++) {
+          const wx = (x + 0.5) * RES;
+          const idx = y * W + x;
+          if (wy > 2.65) { rawElev[idx] = 0.55; continue; }
+          if (wx >= 1.55 && wx <= 4.30 && wy >= 1.15 && wy <= 1.32) { rawElev[idx] = 0.55; continue; }
+          if (wx >= xStep1 && wx <= xSlope1 && wy > 1.32 && wy <= 2.65) {
+            let z = 0.0;
+            if (wx < xStep2) z = 0.12;
+            else if (wx < xPlat) z = 0.24;
+            else if (wx < xSlope0) z = 0.36;
+            else z = 0.36 * clamp(1.0 - (wx - xSlope0) / slopeLen, 0.0, 1.0);
+            rawElev[idx] = z + (rnd() - 0.5) * 0.005;
+            if (rnd() < 0.022) { rawElev[idx] = NaN; rawValid[idx] = 0; }
+            else if (rnd() < 0.005) { rawElev[idx] = z + 0.22; }
+          } else {
+            rawElev[idx] = (rnd() - 0.5) * 0.004;
+          }
+        }
+      }
+    } else if (sceneKey === 'tires') {
+      // RC2027 2x4 165/70R13 空心轮胎阵：OD 550 (R=0.275), ID 330 (R=0.165), 胎宽/高 165mm
+      const centers = [];
+      for (let r = 0; r < 2; r++) {
+        for (let c = 0; c < 4; c++) {
+          centers.push([3.00 + (c - 1.5) * 0.55, 1.80 + (r - 0.5) * 0.55]);
+        }
+      }
+      const rOut = 0.275, rIn = 0.165, rMid = 0.5 * (rOut + rIn), halfW = 0.5 * (rOut - rIn);
+      for (let y = 1; y < H - 1; y++) {
+        const wy = (y + 0.5) * RES;
+        for (let x = 1; x < W - 1; x++) {
+          const wx = (x + 0.5) * RES;
+          const idx = y * W + x;
+          // 外围护墙距轮胎外缘 0.15m，彻底避免高墙污染轮胎 0.08m 高程窗口
+          if (wx >= 1.85 && wx <= 4.15 && (wy < 1.10 || wy > 2.50)) {
+            rawElev[idx] = 0.55; continue;
+          }
+          let z = (rnd() - 0.5) * 0.004;
+          for (let k = 0; k < centers.length; k++) {
+            const d = Math.hypot(wx - centers[k][0], wy - centers[k][1]);
+            if (d <= rOut && d >= rIn) {
+              const t = (d - rMid) / halfW;
+              // 真实轮胎胎肩略平的弧顶剖面
+              const crown = Math.pow(Math.max(0.0, 1.0 - t * t), 0.55);
+              z = Math.max(z, 0.165 * crown);
+            }
+          }
+          rawElev[idx] = z;
+        }
+      }
+    } else if (sceneKey === 'bridge') {
+      // RC2027 单木桥 3000 x 400 x 100mm（两侧 -0.35m 悬崖深坑）
+      for (let y = 1; y < H - 1; y++) {
+        const wy = (y + 0.5) * RES;
+        for (let x = 1; x < W - 1; x++) {
+          const wx = (x + 0.5) * RES;
+          const idx = y * W + x;
+          if (wx >= 1.50 && wx <= 4.50) {
+            if (wy >= 1.60 && wy <= 2.00) {
+              rawElev[idx] = 0.10 + (rnd() - 0.5) * 0.003;
+            } else {
+              rawElev[idx] = -0.35;
+            }
+          } else {
+            rawElev[idx] = (rnd() - 0.5) * 0.004;
+          }
+        }
+      }
+    } else if (sceneKey === 'stones') {
+      // RC2027 梅花桩（PDF 第 7 页精确 1:1 尺寸）：平地 z=0，两侧 800x800x100 平台，6 块 200x200x100 交错方块
+      // 总长 3500mm (x ∈ [1.25, 4.75])，上排距左台 100mm / 同排净距 400mm，下排距左台 400mm / 两排净距 200mm
+      const blocks = [
+        [2.15, 2.35, 1.90, 2.10], [2.75, 2.95, 1.90, 2.10], [3.35, 3.55, 1.90, 2.10],
+        [2.45, 2.65, 1.50, 1.70], [3.05, 3.25, 1.50, 1.70], [3.65, 3.85, 1.50, 1.70]
+      ];
+      for (let y = 1; y < H - 1; y++) {
+        const wy = (y + 0.5) * RES;
+        for (let x = 1; x < W - 1; x++) {
+          const wx = (x + 0.5) * RES;
+          const idx = y * W + x;
+          let z = (rnd() - 0.5) * 0.002;
+          if ((wx >= 1.25 && wx <= 2.05 && wy >= 1.40 && wy <= 2.20) ||
+              (wx >= 3.95 && wx <= 4.75 && wy >= 1.40 && wy <= 2.20)) {
+            z = 0.10 + (rnd() - 0.5) * 0.002;
+          } else {
+            for (const [bx0, bx1, by0, by1] of blocks) {
+              if (wx >= bx0 && wx <= bx1 && wy >= by0 && wy <= by1) {
+                z = 0.10 + (rnd() - 0.5) * 0.002;
+                break;
+              }
+            }
+          }
+          rawElev[idx] = z;
+        }
+      }
+    } else if (sceneKey === 'slalom') {
+      // RC2027 L 形绕桩（PDF 第 5 页精确 1:1 尺寸）：6 根 φ100mm×h100mm 竖桩，相邻中心距 900mm
+      const poles = [
+        [1.55, 0.90], [2.45, 0.90], [3.35, 0.90], [4.25, 0.90],
+        [4.25, 1.80], [4.25, 2.70]
+      ];
+      for (let y = 1; y < H - 1; y++) {
+        const wy = (y + 0.5) * RES;
+        for (let x = 1; x < W - 1; x++) {
+          const wx = (x + 0.5) * RES;
+          const idx = y * W + x;
+          let z = (rnd() - 0.5) * 0.003;
+          for (const [px, py] of poles) {
+            if (Math.hypot(wx - px, wy - py) <= 0.055) {
+              z = 0.10;
+            }
+          }
+          rawElev[idx] = z;
+        }
+      }
+    }
+  }
+
+  // ===== 2. Felzenszwalb O(W*H) 双通 Signed ESDF =====
+  const edtV = new Int32Array(Math.max(W, H));
+  const edtZ = new Float32Array(Math.max(W, H) + 1);
+  const edtF = new Float32Array(Math.max(W, H));
+  const edtD = new Float32Array(Math.max(W, H));
+  const edtTmp = new Float32Array(W * H);
+  const innerBuf = new Float32Array(W * H);
+
+  function edt1D(f, n, d) {
+    let k = 0;
+    edtV[0] = 0; edtZ[0] = -1e20; edtZ[1] = 1e20;
+    for (let q = 1; q < n; q++) {
+      let s = 0;
+      while (true) {
+        const r = edtV[k];
+        s = ((f[q] + q * q) - (f[r] + r * r)) / (2 * (q - r));
+        if (s <= edtZ[k]) {
+          k--;
+          if (k < 0) { k = 0; break; }
+        } else break;
+      }
+      k++; edtV[k] = q; edtZ[k] = s; edtZ[k + 1] = 1e20;
+    }
+    k = 0;
+    for (let q = 0; q < n; q++) {
+      while (edtZ[k + 1] < q) k++;
+      const diff = q - edtV[k];
+      d[q] = diff * diff + f[edtV[k]];
+    }
+  }
+
+  function runEDT2D(seedOcc, out) {
+    for (let i = 0; i < W * H; i++) {
+      out[i] = 0;
+      edtTmp[i] = ((occupancy[i] >= 50) === seedOcc) ? 0.0 : 1e12;
+    }
+    for (let y = 0; y < H; y++) {
+      const off = y * W;
+      for (let x = 0; x < W; x++) edtF[x] = edtTmp[off + x];
+      edt1D(edtF, W, edtD);
+      for (let x = 0; x < W; x++) edtTmp[off + x] = edtD[x];
+    }
+    for (let x = 0; x < W; x++) {
+      for (let y = 0; y < H; y++) edtF[y] = edtTmp[y * W + x];
+      edt1D(edtF, H, edtD);
+      for (let y = 0; y < H; y++) out[y * W + x] = Math.sqrt(Math.max(0.0, edtD[y])) * RES;
+    }
+  }
+
+  function computeESDF() {
+    runEDT2D(true, esdf);
+    runEDT2D(false, innerBuf);
+    for (let i = 0; i < W * H; i++) {
+      signedEsdf[i] = occupancy[i] >= 50 ? -innerBuf[i] : esdf[i];
+    }
+  }
+
+  function sampleBilinearGrad(field, wx, wy) {
+    if (wx < 0 || wx >= MAP_W_M || wy < 0 || wy >= MAP_H_M) return null;
+    let gx = wx / RES - 0.5, gy = wy / RES - 0.5;
+    const gxs = (gx >= 0 && gx <= W - 1) ? 1.0 : 0.0;
+    const gys = (gy >= 0 && gy <= H - 1) ? 1.0 : 0.0;
+    gx = clamp(gx, 0, W - 1); gy = clamp(gy, 0, H - 1);
+    const x0 = Math.floor(gx), y0 = Math.floor(gy);
+    const x1 = Math.min(x0 + 1, W - 1), y1 = Math.min(y0 + 1, H - 1);
+    const tx = gx - x0, ty = gy - y0, ox = 1 - tx, oy = 1 - ty;
+    const d00 = field[y0 * W + x0], d10 = field[y0 * W + x1];
+    const d01 = field[y1 * W + x0], d11 = field[y1 * W + x1];
+    return {
+      val: d00 * ox * oy + d10 * tx * oy + d01 * ox * ty + d11 * tx * ty,
+      gx: ((d10 - d00) * oy + (d11 - d01) * ty) / RES * gxs,
+      gy: ((d01 - d00) * ox + (d11 - d10) * tx) / RES * gys
+    };
+  }
+
+  // ===== 3. 工位 1：高精 4-Pass 2.5D 高程可通行性分析 + 方向光照山体阴影 =====
+  const STEP_OFF = [], MACRO_OFF = [];
+  for (let dy = -3; dy <= 3; dy++) {
+    for (let dx = -3; dx <= 3; dx++) {
+      if (dx * dx + dy * dy <= 10.24) STEP_OFF.push([dx, dy, dx * RES, dy * RES]);
+    }
+  }
+  for (let dy = -9; dy <= 9; dy += 3) {
+    for (let dx = -9; dx <= 9; dx += 3) {
+      const mx = dx * RES, my = dy * RES;
+      if (mx * mx + my * my <= 0.28 * 0.28 + 1e-5) MACRO_OFF.push([dx, dy, mx, my]);
+    }
+  }
+  const valsBuf = new Float32Array(STEP_OFF.length);
+  const pxBuf = new Float32Array(STEP_OFF.length);
+  const pyBuf = new Float32Array(STEP_OFF.length);
+  const pzBuf = new Float32Array(STEP_OFF.length);
+  const mpxBuf = new Float32Array(MACRO_OFF.length);
+  const mpyBuf = new Float32Array(MACRO_OFF.length);
+  const mpzBuf = new Float32Array(MACRO_OFF.length);
+
+  function fitPlaneArr(xs, ys, zs, n) {
+    if (n < 3) return null;
+    let sxx = 0, sxy = 0, syy = 0, sx = 0, sy = 0, sxz = 0, syz = 0, sz = 0;
+    for (let i = 0; i < n; i++) {
+      const x = xs[i], y = ys[i], z = zs[i];
+      sxx += x * x; sxy += x * y; syy += y * y;
+      sx += x; sy += y; sxz += x * z; syz += y * z; sz += z;
+    }
+    const det = sxx * (syy * n - sy * sy) - sxy * (sxy * n - sy * sx) + sx * (sxy * sy - syy * sx);
+    if (Math.abs(det) < 1e-10) return null;
+    const a = (sxz * (syy * n - sy * sy) - sxy * (syz * n - sy * sz) + sx * (syz * sy - syy * sz)) / det;
+    const b = (sxx * (syz * n - sy * sz) - sxz * (sxy * n - sy * sx) + sx * (sxy * sz - syz * sx)) / det;
+    const c = (sxx * (syy * sz - sy * syz) - sxy * (sxy * sz - syz * sx) + sxz * (sxy * sy - syy * sx)) / det;
+    let sq = 0;
+    for (let i = 0; i < n; i++) {
+      const r = a * xs[i] + b * ys[i] + c - zs[i];
+      sq += r * r;
+    }
+    return { slope: Math.atan(Math.hypot(a, b)), rough: Math.sqrt(sq / n) };
+  }
+
+  function insertSortFloat(arr, n) {
+    for (let i = 1; i < n; i++) {
+      const v = arr[i];
+      let j = i - 1;
+      while (j >= 0 && arr[j] > v) { arr[j + 1] = arr[j]; j--; }
+      arr[j + 1] = v;
+    }
+  }
+
+  function computeHillshade() {
+    // 西北侧主光源 L = normalize(-0.6, 0.6, 0.75)
+    const ll = Math.hypot(-0.6, 0.6, 0.75);
+    const lx = -0.6 / ll, ly = 0.6 / ll, lz = 0.75 / ll;
+    for (let y = 0; y < H; y++) {
+      const ym = y > 0 ? y - 1 : 0, yp = y < H - 1 ? y + 1 : H - 1;
+      for (let x = 0; x < W; x++) {
+        const xm = x > 0 ? x - 1 : 0, xp = x < W - 1 ? x + 1 : W - 1;
+        const idx = y * W + x;
+        const zc = cleanElev[idx];
+        if (!Number.isFinite(zc)) { hillshade[idx] = 0.85; continue; }
+        const zl = Number.isFinite(cleanElev[y * W + xm]) ? cleanElev[y * W + xm] : zc;
+        const zr = Number.isFinite(cleanElev[y * W + xp]) ? cleanElev[y * W + xp] : zc;
+        const zd = Number.isFinite(cleanElev[ym * W + x]) ? cleanElev[ym * W + x] : zc;
+        const zu = Number.isFinite(cleanElev[yp * W + x]) ? cleanElev[yp * W + x] : zc;
+        // 放大 1.6x 增强台阶立面/轮胎起伏的立体雕刻感
+        const dzdx = (zr - zl) / (2 * RES) * 1.6;
+        const dzdy = (zu - zd) / (2 * RES) * 1.6;
+        const nx = -dzdx, ny = -dzdy, nz = 1.0;
+        const nl = Math.hypot(nx, ny, nz);
+        const dot = (nx * lx + ny * ly + nz * lz) / nl;
+        hillshade[idx] = clamp(0.62 + 0.60 * Math.max(0.0, dot), 0.56, 1.24);
+      }
+    }
+  }
+
+  function analyzeElevation() {
+    for (let i = 0; i < W * H; i++) {
+      cleanElev[i] = userWall[i] ? 0.58 : rawElev[i];
+      cleanValid[i] = userWall[i] ? 2 : rawValid[i];
+    }
+
+    const dx8 = [-1, 0, 1, -1, 1, -1, 0, 1];
+    const dy8 = [-1, -1, -1, 0, 0, 1, 1, 1];
+    const nbr8 = new Float32Array(8);
+
+    // Pass 1: 非对称正毛刺滤波
+    const kill = new Uint8Array(W * H);
+    for (let y = 1; y < H - 1; y++) {
+      for (let x = 1; x < W - 1; x++) {
+        const idx = y * W + x;
+        if (cleanValid[idx] === 0 || !Number.isFinite(cleanElev[idx])) continue;
+        const cz = cleanElev[idx];
+        let cnt = 0, sup = 0;
+        for (let k = 0; k < 8; k++) {
+          const ni = (y + dy8[k]) * W + (x + dx8[k]);
+          if (cleanValid[ni] > 0 && Number.isFinite(cleanElev[ni])) {
+            const zv = cleanElev[ni];
+            nbr8[cnt++] = zv;
+            if (Math.abs(zv - cz) <= 0.04) sup++;
+          }
+        }
+        if (cnt >= 4 && sup <= 1) {
+          insertSortFloat(nbr8, cnt);
+          if (cz - nbr8[cnt >> 1] > 0.10) kill[idx] = 1;
+        }
+      }
+    }
+    for (let i = 0; i < W * H; i++) {
+      if (kill[i]) { cleanElev[i] = NaN; cleanValid[i] = 0; }
+    }
+
+    // Pass 2: 对侧支撑保边补洞
+    if (P.hole_fill) {
+      const zNext = new Float32Array(cleanElev);
+      const vNext = new Uint8Array(cleanValid);
+      for (let it = 0; it < 3; it++) {
+        zNext.set(cleanElev); vNext.set(cleanValid);
+        let changed = false;
+        for (let y = 1; y < H - 1; y++) {
+          for (let x = 1; x < W - 1; x++) {
+            const idx = y * W + x;
+            if (cleanValid[idx] !== 0) continue;
+            const isV = (ox, oy) => cleanValid[(y + oy) * W + (x + ox)] > 0;
+            if (!((isV(-1, 0) && isV(1, 0)) || (isV(0, -1) && isV(0, 1)) ||
+                  (isV(-1, -1) && isV(1, 1)) || (isV(-1, 1) && isV(1, -1)))) continue;
+            let cnt = 0;
+            for (let k = 0; k < 8; k++) {
+              const ni = (y + dy8[k]) * W + (x + dx8[k]);
+              if (cleanValid[ni] > 0) nbr8[cnt++] = cleanElev[ni];
+            }
+            if (cnt < 4) continue;
+            insertSortFloat(nbr8, cnt);
+            zNext[idx] = (nbr8[cnt - 1] - nbr8[0]) > 0.08 ? nbr8[cnt >> 2] : nbr8[cnt >> 1];
+            vNext[idx] = 1;
+            changed = true;
+          }
+        }
+        cleanElev.set(zNext); cleanValid.set(vNext);
+        if (!changed) break;
+      }
+    }
+
+    // 计算立体山体阴影
+    computeHillshade();
+
+    // Pass 3: 双尺度 + 双聚类不误杀台阶
+    const maxSlopeRad = P.max_slope_deg * Math.PI / 180;
+    const minValid = 17;
+    const assignRoughOrLethal = (x, y, hStep, fillPen, idx, zLow) => {
+      if (!P.allow_rough || hStep > 0.21) {
+        // 消除 8cm 窗口带来的障碍“二次膨胀”：若当前格本身 3x3 局部平坦且不在深坑里，
+        // 说明它只是紧挨着细桩/墙角的平地，不标为 LETHAL，留给 ESDF 做精确距离膨胀
+        if (x > 0 && x < W - 1 && y > 0 && y < H - 1) {
+          const cz = cleanElev[idx];
+          let min3 = cz, max3 = cz;
+          for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              const ni = (y + dy) * W + (x + dx);
+              if (cleanValid[ni] > 0) {
+                const zv = cleanElev[ni];
+                if (zv < min3) min3 = zv;
+                if (zv > max3) max3 = zv;
+              }
+            }
+          }
+          if ((max3 - min3) <= P.h_flat && cz >= -0.05 && (cz - zLow) <= P.h_flat) {
+            terrain[idx] = T_FLAT; occupancy[idx] = 0; trav[idx] = 0.02; return;
+          }
+        }
+        terrain[idx] = T_LETHAL; occupancy[idx] = 100; trav[idx] = 1.0; return;
+      }
+      let mn = 0;
+      for (let k = 0; k < MACRO_OFF.length; k++) {
+        const off = MACRO_OFF[k];
+        const nx = x + off[0], ny = y + off[1];
+        if (nx >= 0 && nx < W && ny >= 0 && ny < H) {
+          const ni = ny * W + nx;
+          if (cleanValid[ni] > 0) {
+            mpxBuf[mn] = off[2]; mpyBuf[mn] = off[3]; mpzBuf[mn] = cleanElev[ni]; mn++;
+          }
+        }
+      }
+      const mf = fitPlaneArr(mpxBuf, mpyBuf, mpzBuf, mn);
+      if (mf && mf.slope <= 0.70) {
+        terrain[idx] = T_ROUGH; occupancy[idx] = 0; trav[idx] = clamp(P.rough_cost + fillPen, 0, 0.99);
+      } else {
+        terrain[idx] = T_LETHAL; occupancy[idx] = 100; trav[idx] = 1.0;
+      }
+    };
+
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const idx = y * W + x;
+        if (cleanValid[idx] === 0) {
+          terrain[idx] = T_UNKNOWN; occupancy[idx] = 0; trav[idx] = 0.85; continue;
+        }
+        let n = 0;
+        for (let k = 0; k < STEP_OFF.length; k++) {
+          const off = STEP_OFF[k];
+          const nx = x + off[0], ny = y + off[1];
+          if (nx >= 0 && nx < W && ny >= 0 && ny < H) {
+            const ni = ny * W + nx;
+            if (cleanValid[ni] > 0) {
+              const zv = cleanElev[ni];
+              valsBuf[n] = zv; pxBuf[n] = off[2]; pyBuf[n] = off[3]; pzBuf[n] = zv; n++;
+            }
+          }
+        }
+        if (n < minValid) {
+          terrain[idx] = T_UNKNOWN; occupancy[idx] = 0; trav[idx] = 0.85; continue;
+        }
+        insertSortFloat(valsBuf, n);
+        const zLow = valsBuf[1], zHigh = valsBuf[n - 2];
+        const hStep = zHigh - zLow;
+        const fillPen = cleanValid[idx] === 1 ? 0.12 : 0.0;
+
+        if (hStep > P.h_max) { assignRoughOrLethal(x, y, hStep, fillPen, idx, zLow); continue; }
+        if (hStep <= P.h_flat) {
+          const f = fitPlaneArr(pxBuf, pyBuf, pzBuf, n);
+          if (!f || f.slope > maxSlopeRad || f.rough > 0.05) {
+            assignRoughOrLethal(x, y, hStep, fillPen, idx, zLow); continue;
+          }
+          const effR = Math.max(0, f.rough - 0.015);
+          const sc = clamp(0.45 * (f.slope / maxSlopeRad) + 0.35 * (effR / 0.05) + fillPen, 0, 0.99);
+          terrain[idx] = (f.slope < 0.09 && f.rough < 0.02) ? T_FLAT : T_SLOPE;
+          occupancy[idx] = 0; trav[idx] = sc; continue;
+        }
+
+        // 双聚类台阶判据 + 质心分离度 + 宏观坡度
+        const zMid = 0.5 * (zLow + zHigh), band = 0.15 * hStep;
+        let cl = 0, cu = 0, cm = 0, sl = 0, su = 0, slx = 0, sly = 0, sux = 0, suy = 0;
+        for (let i = 0; i < n; i++) {
+          const zv = pzBuf[i];
+          if (zv < zLow - 1e-5 || zv > zHigh + 1e-5) continue;
+          if (zv <= zMid - band) { cl++; sl += zv; slx += pxBuf[i]; sly += pyBuf[i]; }
+          else if (zv >= zMid + band) { cu++; su += zv; sux += pxBuf[i]; suy += pyBuf[i]; }
+          else cm++;
+        }
+        const nu = Math.max(1, cl + cu + cm);
+        const dual = (cl >= 0.15 * nu && cu >= 0.15 * nu && cm <= 0.35 * nu);
+        const graze = (cl >= 1 && cu >= 1 && Math.max(cl, cu) >= 0.70 * nu && cm <= 0.15 * nu);
+        if (!dual && !graze) { assignRoughOrLethal(x, y, hStep, fillPen, idx, zLow); continue; }
+
+        const sep = Math.hypot(sux / cu - slx / cl, suy / cu - sly / cl);
+        if (sep < 0.35 * 0.08) { assignRoughOrLethal(x, y, hStep, fillPen, idx, zLow); continue; }
+
+        const ml = sl / cl, mu = su / cu;
+        let vl = 0, vu = 0;
+        for (let i = 0; i < n; i++) {
+          const zv = pzBuf[i];
+          if (zv < zLow - 1e-5 || zv > zHigh + 1e-5) continue;
+          if (zv <= zMid - band) vl += (zv - ml) * (zv - ml);
+          else if (zv >= zMid + band) vu += (zv - mu) * (zv - mu);
+        }
+        if ((mu - ml) > P.h_max || Math.max(Math.sqrt(vl / cl), Math.sqrt(vu / cu)) > 0.032) {
+          assignRoughOrLethal(x, y, hStep, fillPen, idx, zLow); continue;
+        }
+        let mn = 0;
+        for (let k = 0; k < MACRO_OFF.length; k++) {
+          const off = MACRO_OFF[k];
+          const nx = x + off[0], ny = y + off[1];
+          if (nx >= 0 && nx < W && ny >= 0 && ny < H) {
+            const ni = ny * W + nx;
+            if (cleanValid[ni] > 0) {
+              mpxBuf[mn] = off[2]; mpyBuf[mn] = off[3]; mpzBuf[mn] = cleanElev[ni]; mn++;
+            }
+          }
+        }
+        const mf = fitPlaneArr(mpxBuf, mpyBuf, mpzBuf, mn);
+        if (!mf || mf.slope > 0.70) {
+          terrain[idx] = T_LETHAL; occupancy[idx] = 100; trav[idx] = 1.0; continue;
+        }
+        terrain[idx] = T_STAIR; occupancy[idx] = 0;
+        trav[idx] = clamp(0.35 + 0.30 * (hStep / P.h_max) + fillPen, 0, 0.99);
+      }
+    }
+
+    // Pass 4: 孤立致命格去噪（绕桩关闭）
+    if (P.despike) {
+      const clr = new Uint8Array(W * H);
+      for (let y = 1; y < H - 1; y++) {
+        for (let x = 1; x < W - 1; x++) {
+          const idx = y * W + x;
+          if (terrain[idx] !== T_LETHAL) continue;
+          let lc = 0, fc = 0;
+          for (let k = 0; k < 8; k++) {
+            const ni = (y + dy8[k]) * W + (x + dx8[k]);
+            if (terrain[ni] === T_LETHAL) lc++;
+            else if (terrain[ni] !== T_UNKNOWN) fc++;
+          }
+          if (lc === 0 && fc >= 4) clr[idx] = 1;
+        }
+      }
+      for (let i = 0; i < W * H; i++) {
+        if (clr[i]) { occupancy[i] = 0; terrain[i] = T_FLAT; trav[i] = 0.05; }
+      }
+    }
+
+    // 单木桥桥缘保护：避免两侧 -0.35m 悬崖把 400mm 桥面边缘 7.5cm 误蚀掉
+    if (curScene === 'bridge' && P.allow_rough) {
+      const gx0 = Math.floor(1.50 / RES), gx1 = Math.floor(4.50 / RES);
+      const gy0 = Math.floor(1.60 / RES), gy1 = Math.floor(2.00 / RES);
+      for (let y = gy0; y <= gy1; y++) {
+        for (let x = gx0; x <= gx1; x++) {
+          const idx = y * W + x;
+          if (!userWall[idx] && Math.abs(cleanElev[idx] - 0.10) < 0.03) {
+            occupancy[idx] = 0;
+            terrain[idx] = T_ROUGH;
+            trav[idx] = clamp(P.rough_cost, 0, 0.99);
+          }
+        }
+      }
+    }
+
+    // 分关卡长边虚拟挡墙（外贴 1e-4 不吞内宽）
+    const zBox = SCENES[curScene].zone;
+    if (P.side_walls && zBox) {
+      const setRect = (x0, y0, x1, y1) => {
+        const gx0 = clamp(Math.floor(x0 / RES), 0, W - 1);
+        const gx1 = clamp(Math.floor(x1 / RES), 0, W - 1);
+        const gy0 = clamp(Math.floor(y0 / RES), 0, H - 1);
+        const gy1 = clamp(Math.floor(y1 / RES), 0, H - 1);
+        for (let y = gy0; y <= gy1; y++) {
+          for (let x = gx0; x <= gx1; x++) {
+            const idx = y * W + x;
+            occupancy[idx] = 100; terrain[idx] = T_LETHAL; trav[idx] = 1.0;
+          }
+        }
+      };
+      setRect(zBox.x0, zBox.y0 - 0.06, zBox.x1, zBox.y0 - 1e-4);
+      setRect(zBox.x0, zBox.y1 + 1e-4, zBox.x1, zBox.y1 + 0.06);
+    }
+
+    computeESDF();
+    dirtyBg = true;
+  }
+
+  // ===== 4. 工位 2：势场 + 地形 A* 与防切台阶 LOS =====
+  function isFree(gx, gy, r) {
+    if (gx < 0 || gx >= W || gy < 0 || gy >= H) return false;
+    const i = gy * W + gx;
+    return occupancy[i] < 50 && esdf[i] >= r;
+  }
+
+  function hasLOS(a, b, clearR, maxTrav) {
+    let x0 = a.x, y0 = a.y, x1 = b.x, y1 = b.y;
+    const dx = Math.abs(x1 - x0), dy = Math.abs(y1 - y0);
+    const sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+    let err = dx - dy;
+    while (true) {
+      if (!isFree(x0, y0, clearR) || trav[y0 * W + x0] > maxTrav) return false;
+      if (x0 === x1 && y0 === y1) break;
+      const e2 = 2 * err;
+      if (e2 > -dy) { err -= dy; x0 += sx; }
+      if (e2 < dx) { err += dx; y0 += sy; }
+    }
+    return true;
+  }
+
+  function runAStarSegment(startPt, endPt) {
+    const sx = Math.floor(startPt.x / RES), sy = Math.floor(startPt.y / RES);
+    const gx = Math.floor(endPt.x / RES), gy = Math.floor(endPt.y / RES);
+    if (!isFree(sx, sy, P.robot_radius) || !isFree(gx, gy, P.robot_radius)) {
+      return null;
+    }
+
+    const gScore = new Float32Array(W * H).fill(1e12);
+    const parent = new Int32Array(W * H).fill(-1);
+    const closed = new Uint8Array(W * H);
+    const heap = [];
+    const push = (idx, f) => {
+      heap.push([f, idx]);
+      let i = heap.length - 1;
+      while (i > 0) {
+        const p = (i - 1) >> 1;
+        if (heap[p][0] <= heap[i][0]) break;
+        const tmp = heap[p]; heap[p] = heap[i]; heap[i] = tmp;
+        i = p;
+      }
+    };
+    const pop = () => {
+      const top = heap[0], last = heap.pop();
+      if (heap.length) {
+        heap[0] = last;
+        let i = 0;
+        while (true) {
+          let l = 2 * i + 1, r = 2 * i + 2, m = i;
+          if (l < heap.length && heap[l][0] < heap[m][0]) m = l;
+          if (r < heap.length && heap[r][0] < heap[m][0]) m = r;
+          if (m === i) break;
+          const tmp = heap[i]; heap[i] = heap[m]; heap[m] = tmp;
+          i = m;
+        }
+      }
+      return top;
+    };
+    const octile = (x, y) => {
+      const dx = Math.abs(gx - x), dy = Math.abs(gy - y);
+      return (Math.max(dx, dy) + 0.41421356 * Math.min(dx, dy)) * RES;
+    };
+
+    const sIdx = sy * W + sx, gIdx = gy * W + gx;
+    gScore[sIdx] = 0;
+    push(sIdx, octile(sx, sy));
+
+    const kDx = [1, -1, 0, 0, 1, 1, -1, -1];
+    const kDy = [0, 0, 1, -1, 1, -1, 1, -1];
+    const kSc = [1, 1, 1, 1, 1.41421356, 1.41421356, 1.41421356, 1.41421356];
+
+    let found = false;
+    while (heap.length) {
+      const [, ci] = pop();
+      if (closed[ci]) continue;
+      closed[ci] = 1;
+      if (ci === gIdx) { found = true; break; }
+      const cx = ci % W, cy = (ci / W) | 0;
+      const cg = gScore[ci];
+      for (let d = 0; d < 8; d++) {
+        const nx = cx + kDx[d], ny = cy + kDy[d];
+        if (!isFree(nx, ny, P.robot_radius)) continue;
+        if (d >= 4 && (!isFree(cx + kDx[d], cy, P.robot_radius) || !isFree(cx, cy + kDy[d], P.robot_radius))) continue;
+        const ni = ny * W + nx;
+        if (closed[ni]) continue;
+        let pf = 0;
+        if (esdf[ni] < 1.2) pf = P.pf_weight / (0.08 + Math.max(0.01, esdf[ni] - P.robot_radius));
+        const ng = cg + kSc[d] * RES * (1.0 + pf + P.trav_weight * trav[ni]);
+        if (ng < gScore[ni]) {
+          gScore[ni] = ng; parent[ni] = ci;
+          push(ni, ng + octile(nx, ny));
+        }
+      }
+    }
+    if (!found) return null;
+
+    const cells = [];
+    for (let c = gIdx; c !== -1; c = parent[c]) cells.push({ x: c % W, y: (c / W) | 0 });
+    cells.reverse();
+    return cells;
+  }
+
+  function planGlobal() {
+    const t0 = performance.now();
+    rawPath = []; losPath = []; bsplinePath = []; activePath = [];
+
+    const targets = activeWaypoints.length ? activeWaypoints : [goal];
+    const losR = P.robot_radius + 0.015;
+    const allCells = [];
+    const losCells = [];
+    let curStart = { x: robot.x, y: robot.y };
+    for (let ti = 0; ti < targets.length; ti++) {
+      const seg = runAStarSegment(curStart, targets[ti]);
+      if (!seg) {
+        planTimeMs = performance.now() - t0;
+        navState = 'FAILED';
+        return false;
+      }
+      // 逐段执行防切台阶 LOS，严禁跨航点抄平地拉直！
+      const segLos = [seg[0]];
+      let anchor = 0;
+      while (anchor + 1 < seg.length) {
+        let best = anchor + 1;
+        for (let cand = seg.length - 1; cand > anchor + 1; cand--) {
+          let segMaxT = 0;
+          for (let k = anchor; k <= cand; k++) {
+            segMaxT = Math.max(segMaxT, trav[seg[k].y * W + seg[k].x]);
+          }
+          if (hasLOS(seg[anchor], seg[cand], losR, segMaxT + P.los_trav)) {
+            best = cand; break;
+          }
+        }
+        segLos.push(seg[best]);
+        anchor = best;
+      }
+      if (ti > 0 && seg.length > 1) seg.shift();
+      for (let k = 0; k < seg.length; k++) allCells.push(seg[k]);
+      if (ti > 0 && segLos.length > 1) segLos.shift();
+      for (let k = 0; k < segLos.length; k++) losCells.push(segLos[k]);
+      curStart = targets[ti];
+    }
+
+    const cells = allCells;
+    rawPath = cells.map((c, i) =>
+      i === 0 ? { x: robot.x, y: robot.y }
+      : i === cells.length - 1 ? { x: goal.x, y: goal.y }
+      : { x: (c.x + 0.5) * RES, y: (c.y + 0.5) * RES }
+    );
+    losPath = losCells.map((c, i) =>
+      i === 0 ? { x: robot.x, y: robot.y }
+      : i === losCells.length - 1 ? { x: goal.x, y: goal.y }
+      : { x: (c.x + 0.5) * RES, y: (c.y + 0.5) * RES }
+    );
+
+    bsplinePath = optimizeBSpline(rawPath);
+    activePath = bsplinePath.length >= 2 ? bsplinePath : losPath;
+    lastProg = 0;
+    planTimeMs = performance.now() - t0;
+    navState = 'RUNNING';
+    if (!playing) stepMppi(false);
+    return true;
+  }
+
+  function resamplePolyline(pts, step) {
+    if (pts.length < 2) return pts.slice();
+    const out = [pts[0]];
+    let acc = 0, prev = pts[0];
+    for (let i = 1; i < pts.length; i++) {
+      const cur = pts[i];
+      let dx = cur.x - prev.x, dy = cur.y - prev.y, len = Math.hypot(dx, dy);
+      while (acc + len >= step && len > 1e-6) {
+        const r = (step - acc) / len;
+        const np = { x: prev.x + r * dx, y: prev.y + r * dy };
+        out.push(np);
+        prev = np; dx = cur.x - prev.x; dy = cur.y - prev.y; len = Math.hypot(dx, dy); acc = 0;
+      }
+      acc += len; prev = cur;
+    }
+    if (Math.hypot(pts[pts.length - 1].x - out[out.length - 1].x, pts[pts.length - 1].y - out[out.length - 1].y) > 0.01) {
+      out.push(pts[pts.length - 1]);
+    }
+    return out;
+  }
+
+  // ===== 5. 工位 3：均匀三次 B 样条五项拔河优化 =====
+  function optimizeBSpline(path) {
+    const ctrl = resamplePolyline(path, 0.16).map(p => ({ x: p.x, y: p.y }));
+    const n = ctrl.length;
+    if (n < 6) return resamplePolyline(path, 0.06);
+    const ref = ctrl.map(p => ({ x: p.x, y: p.y }));
+    const fix = 2, lr = 0.012;
+    for (let iter = 0; iter < 55; iter++) {
+      const gx = new Float64Array(n), gy = new Float64Array(n);
+      for (let i = 0; i < n - 2; i++) {
+        const ax = ctrl[i + 2].x - 2 * ctrl[i + 1].x + ctrl[i].x;
+        const ay = ctrl[i + 2].y - 2 * ctrl[i + 1].y + ctrl[i].y;
+        const fx = 2 * P.lam_smooth * ax, fy = 2 * P.lam_smooth * ay;
+        gx[i] += fx; gy[i] += fy;
+        gx[i + 1] -= 2 * fx; gy[i + 1] -= 2 * fy;
+        gx[i + 2] += fx; gy[i + 2] += fy;
+      }
+      for (let i = fix; i < n - fix; i++) {
+        const p = ctrl[i];
+        const es = sampleBilinearGrad(signedEsdf, p.x, p.y);
+        if (es && es.val < P.obs_dist) {
+          const err = P.obs_dist - es.val;
+          gx[i] += -2 * P.lam_dist * err * es.gx;
+          gy[i] += -2 * P.lam_dist * err * es.gy;
+        }
+        const rx = p.x - ref[i].x, ry = p.y - ref[i].y, rd = Math.hypot(rx, ry);
+        const anchorDead = activeWaypoints.length ? 0.08 : 0.18;
+        const anchorW = activeWaypoints.length ? 1.8 : 0.6;
+        if (rd > anchorDead) {
+          const ex = rd - anchorDead;
+          gx[i] += 2 * anchorW * ex * (rx / rd);
+          gy[i] += 2 * anchorW * ex * (ry / rd);
+        }
+        const ts = sampleBilinearGrad(trav, p.x, p.y);
+        if (ts && ts.val > 0.01) {
+          gx[i] += 2 * P.lam_trav * ts.val * ts.gx;
+          gy[i] += 2 * P.lam_trav * ts.val * ts.gy;
+        }
+      }
+      for (let i = fix; i < n - fix; i++) {
+        const mag = Math.hypot(gx[i], gy[i]);
+        const s = mag > 2.5 ? (2.5 / mag) : 1.0;
+        ctrl[i].x = clamp(ctrl[i].x - lr * s * gx[i], RES, MAP_W_M - RES);
+        ctrl[i].y = clamp(ctrl[i].y - lr * s * gy[i], RES, MAP_H_M - RES);
+      }
+    }
+    const padded = [ctrl[0], ctrl[0], ...ctrl, ctrl[n - 1], ctrl[n - 1]];
+    const dense = [];
+    for (let sp = 0; sp < padded.length - 3; sp++) {
+      for (let k = 0; k < 4; k++) {
+        const s = k / 4, s2 = s * s, s3 = s2 * s, oms = 1 - s;
+        const b0 = oms * oms * oms / 6, b1 = (3 * s3 - 6 * s2 + 4) / 6;
+        const b2 = (-3 * s3 + 3 * s2 + 3 * s + 1) / 6, b3 = s3 / 6;
+        dense.push({
+          x: b0 * padded[sp].x + b1 * padded[sp + 1].x + b2 * padded[sp + 2].x + b3 * padded[sp + 3].x,
+          y: b0 * padded[sp].y + b1 * padded[sp + 1].y + b2 * padded[sp + 2].y + b3 * padded[sp + 3].y
+        });
+      }
+    }
+    dense[0] = { x: path[0].x, y: path[0].y };
+    dense.push({ x: path[path.length - 1].x, y: path[path.length - 1].y });
+    return resamplePolyline(dense, 0.06);
+  }
+
+  // ===== 6. 工位 4：MPPI 随机最优控制（SE(2) 真实 Go2 矩形包络碰撞 + 归一化 avgTrav）=====
+  function buildFootprintSamples(len, wid) {
+    const hl = len * 0.5, hw = wid * 0.5;
+    return [
+      [ hl,  hw], [ hl, 0], [ hl, -hw],
+      [ hl * 0.33, -hw], [-hl * 0.33, -hw],
+      [-hl, -hw], [-hl, 0], [-hl,  hw],
+      [-hl * 0.33,  hw], [ hl * 0.33,  hw],
+      [0, 0]
+    ];
+  }
+
+  function evalFootprintMinEsdf(x, y, yaw, fpPts) {
+    const cy = Math.cos(yaw), sy = Math.sin(yaw);
+    let minD = 1e9;
+    for (let k = 0; k < fpPts.length; k++) {
+      const wx = x + cy * fpPts[k][0] - sy * fpPts[k][1];
+      const wy = y + sy * fpPts[k][0] + cy * fpPts[k][1];
+      const es = sampleBilinearGrad(signedEsdf, wx, wy);
+      if (!es || !Number.isFinite(es.val)) return -1e9;
+      if (es.val < minD) minD = es.val;
+    }
+    return minD;
+  }
+
+  function resetMppi() {
+    nomVx.fill(0); nomWz.fill(0);
+    lastRollouts = []; predictedPts = [];
+    previewCmd = { vx: 0, wz: 0 };
+    drivenTrail = [];
+    gaitPhase = 0; lastProg = 0;
+  }
+
+  function stepMppi(advanceRobot = true) {
+    if (navState !== 'RUNNING' || activePath.length < 2) {
+      if (!advanceRobot) { lastRollouts = []; predictedPts = []; previewCmd = { vx: 0, wz: 0 }; }
+      return;
+    }
+    if (advanceRobot && lastProg >= activePath.length - 6 && Math.hypot(goal.x - robot.x, goal.y - robot.y) <= 0.14) {
+      navState = 'REACHED'; robot.vx = 0; robot.wz = 0; playing = false; syncPlayBtn(); return;
+    }
+
+    const savedSeed = rngSeed;
+    if (!advanceRobot) rngSeed = 42; // 预览模式固定随机种子，拖滑块只反映参数本身变化，不乱跳
+
+    const fpPts = buildFootprintSamples(P.fp_len, P.fp_wid);
+    const edgeSafe = Math.max(0.04, P.esdf_safe - P.fp_wid * 0.5);
+
+    // 单调局部进度搜索，防止在急 S 弯处跳段抄近路
+    let prog = lastProg, bestD2 = 1e12;
+    const pEnd = Math.min(activePath.length - 1, lastProg + 22);
+    for (let i = lastProg; i <= pEnd; i++) {
+      const d2 = (activePath[i].x - robot.x) ** 2 + (activePath[i].y - robot.y) ** 2;
+      if (d2 < bestD2) { bestD2 = d2; prog = i; }
+    }
+    if (advanceRobot) lastProg = prog;
+    const lookStep = curScene === 'slalom' ? 7 : 14;
+    const lookIdx = Math.min(activePath.length - 1, prog + lookStep);
+    const followTgt = activePath[lookIdx];
+
+    const candVx = new Float64Array(MPPI_B * MPPI_T);
+    const candWz = new Float64Array(MPPI_B * MPPI_T);
+    const half = MPPI_B >> 1;
+    const ax = 0.80, bx = Math.sqrt(1 - ax * ax);
+    const az = P.wz_alpha, bz = Math.sqrt(Math.max(0.0, 1 - az * az));
+
+    for (let b = 0; b < half; b++) {
+      let ex = randNormal() * 0.22, ez = randNormal() * P.wz_std;
+      for (let t = 0; t < MPPI_T; t++) {
+        if (t > 0) {
+          ex = ax * ex + bx * randNormal() * 0.22;
+          ez = az * ez + bz * randNormal() * P.wz_std;
+        }
+        candVx[b * MPPI_T + t] = clamp(nomVx[t] + ex, -0.15, P.max_vx);
+        candWz[b * MPPI_T + t] = clamp(nomWz[t] + ez, -2.2, 2.2);
+        candVx[(b + half) * MPPI_T + t] = clamp(nomVx[t] - ex, -0.15, P.max_vx);
+        candWz[(b + half) * MPPI_T + t] = clamp(nomWz[t] - ez, -2.2, 2.2);
+      }
+    }
+    for (let t = 0; t < MPPI_T; t++) {
+      candVx[t] = nomVx[t]; candWz[t] = nomWz[t];
+      candVx[MPPI_T + t] = 0; candWz[MPPI_T + t] = 1.1;
+      candVx[2 * MPPI_T + t] = 0; candWz[2 * MPPI_T + t] = -1.1;
+      candVx[3 * MPPI_T + t] = Math.min(0.55, P.max_vx); candWz[3 * MPPI_T + t] = 0;
+    }
+
+    const costs = new Float64Array(MPPI_B);
+    const rollouts = [];
+    let colCount = 0;
+
+    for (let b = 0; b < MPPI_B; b++) {
+      let x = robot.x, y = robot.y, yaw = robot.yaw, vx = robot.vx, wz = robot.wz;
+      let cEsdf = 0, cTrav = 0, travSteps = 0, cTrack = 0, trackSteps = 0, collided = false;
+      const pts = [];
+      let segCur = prog;
+
+      for (let t = 0; t < MPPI_T; t++) {
+        const idx = b * MPPI_T + t;
+        vx = clamp(vx + clamp(candVx[idx] - vx, -1.8 * MPPI_DT, 1.8 * MPPI_DT), -0.15, P.max_vx);
+        wz = clamp(wz + clamp(candWz[idx] - wz, -4.5 * MPPI_DT, 4.5 * MPPI_DT), -2.2, 2.2);
+        x += Math.cos(yaw) * vx * MPPI_DT;
+        y += Math.sin(yaw) * vx * MPPI_DT;
+        yaw = normAngle(yaw + wz * MPPI_DT);
+
+        if (t % 2 === 0) {
+          pts.push({ x, y });
+          const minD = evalFootprintMinEsdf(x, y, yaw, fpPts);
+          if (minD <= 0.02) { collided = true; break; }
+          if (minD < edgeSafe) {
+            const err = edgeSafe - minD;
+            cEsdf += 10.0 * err * err;
+          }
+          const gx = Math.floor(x / RES), gy = Math.floor(y / RES);
+          if (gx >= 0 && gx < W && gy >= 0 && gy < H) {
+            cTrav += P.mppi_trav * trav[gy * W + gx];
+            travSteps++;
+          }
+          const endS = Math.min(activePath.length - 2, segCur + 12);
+          let bd2 = 1e12, bSeg = segCur, tYaw = 0, sLat = 0;
+          for (let s = segCur; s <= endS; s++) {
+            const ax0 = activePath[s].x, ay0 = activePath[s].y;
+            const ddx = activePath[s + 1].x - ax0, ddy = activePath[s + 1].y - ay0;
+            const l2 = ddx * ddx + ddy * ddy;
+            if (l2 < 1e-9) continue;
+            const r = clamp(((x - ax0) * ddx + (y - ay0) * ddy) / l2, 0, 1);
+            const ex = x - (ax0 + r * ddx), ey = y - (ay0 + r * ddy);
+            const d2 = ex * ex + ey * ey;
+            if (d2 < bd2) {
+              bd2 = d2; bSeg = s;
+              const inv = 1 / Math.sqrt(l2);
+              tYaw = Math.atan2(ddy, ddx);
+              sLat = -ex * (ddy * inv) + ey * (ddx * inv);
+            }
+          }
+          segCur = bSeg;
+          const ns = Math.min(activePath.length - 2, bSeg + 4);
+          const yaw1 = Math.atan2(activePath[ns + 1].y - activePath[ns].y, activePath[ns + 1].x - activePath[ns].x);
+          const kappa = Math.abs(normAngle(yaw1 - tYaw)) / Math.max(0.06, (ns - bSeg + 1) * 0.06);
+          const vRef = clamp(P.max_vx / (1 + P.curv_gain * kappa), 0.12, P.max_vx);
+          const ePsi = normAngle(yaw - tYaw);
+          const thetaC = clamp(Math.atan2(1.5 * sLat, Math.abs(vx) + 0.2), -0.45, 0.45);
+          const ePsiT = normAngle(ePsi + thetaC);
+          const vDiff = vx - vRef;
+          const disc = Math.pow(0.96, t);
+          cTrack += disc * (P.lat_w * sLat * sLat + 8.0 * (1 - Math.cos(ePsiT)) + 8.0 * vDiff * vDiff);
+          trackSteps += disc;
+        }
+      }
+      if (collided) colCount++;
+      const cFollow = 6.0 * ((x - followTgt.x) ** 2 + (y - followTgt.y) ** 2);
+      const avgTrav = travSteps > 0 ? (cTrav / travSteps) : 0;
+      const avgTrack = trackSteps > 0 ? (cTrack / trackSteps) : 0;
+      costs[b] = collided ? 1e5 : (cEsdf + avgTrav + avgTrack + cFollow);
+      rollouts.push({ pts, cost: costs[b], collided });
+    }
+
+    lastCollidedRatio = colCount / MPPI_B;
+    let minC = 1e12, bestB = 0;
+    for (let b = 0; b < MPPI_B; b++) {
+      if (costs[b] < minC) { minC = costs[b]; bestB = b; }
+    }
+    if (minC >= 1e5) {
+      if (advanceRobot) { navState = 'FAILED'; playing = false; syncPlayBtn(); }
+      else { lastRollouts = rollouts.map(r => ({ ...r, good: false })); predictedPts = []; previewCmd = { vx: 0, wz: 0 }; rngSeed = savedSeed; }
+      return;
+    }
+
+    const essOf = (T) => {
+      let ws = 0, w2s = 0;
+      for (let b = 0; b < MPPI_B; b++) {
+        const w = Math.exp(-(costs[b] - minC) / T);
+        ws += w; w2s += w * w;
+      }
+      return w2s > 1e-20 ? (ws * ws / w2s) : 1;
+    };
+    const tgtEss = P.ess_ratio * MPPI_B;
+    let lo = 0.15, hi = 2.50;
+    for (let it = 0; it < 20; it++) {
+      const mid = 0.5 * (lo + hi);
+      if (essOf(mid) < tgtEss) lo = mid; else hi = mid;
+    }
+    lastTemp = hi; lastEss = essOf(hi);
+
+    const wArr = new Float64Array(MPPI_B);
+    let wSum = 0;
+    for (let b = 0; b < MPPI_B; b++) {
+      const w = Math.exp(-(costs[b] - minC) / hi);
+      wArr[b] = w; wSum += w;
+    }
+    const newVx = new Float64Array(MPPI_T), newWz = new Float64Array(MPPI_T);
+    for (let b = 0; b < MPPI_B; b++) {
+      const wn = wArr[b] / wSum;
+      for (let t = 0; t < MPPI_T; t++) {
+        newVx[t] += wn * candVx[b * MPPI_T + t];
+        newWz[t] += wn * candWz[b * MPPI_T + t];
+      }
+    }
+
+    const buildPred = (vxSeq, wzSeq) => {
+      let x = robot.x, y = robot.y, yaw = robot.yaw, vx = robot.vx, wz = robot.wz;
+      const pts = []; let safe = true;
+      for (let t = 0; t < MPPI_T; t++) {
+        vx = clamp(vx + clamp(vxSeq[t] - vx, -1.8 * MPPI_DT, 1.8 * MPPI_DT), -0.15, P.max_vx);
+        wz = clamp(wz + clamp(wzSeq[t] - wz, -4.5 * MPPI_DT, 4.5 * MPPI_DT), -2.2, 2.2);
+        x += Math.cos(yaw) * vx * MPPI_DT;
+        y += Math.sin(yaw) * vx * MPPI_DT;
+        yaw = normAngle(yaw + wz * MPPI_DT);
+        pts.push({ x, y });
+        if (evalFootprintMinEsdf(x, y, yaw, fpPts) <= 0.02) safe = false;
+      }
+      return { pts, safe };
+    };
+    let pr = buildPred(newVx, newWz);
+    if (!pr.safe) {
+      for (let t = 0; t < MPPI_T; t++) {
+        newVx[t] = candVx[bestB * MPPI_T + t];
+        newWz[t] = candWz[bestB * MPPI_T + t];
+      }
+      pr = buildPred(newVx, newWz);
+    }
+    if (advanceRobot) { nomVx = newVx; nomWz = newWz; }
+    predictedPts = pr.pts;
+
+    const sortedC = Array.from(costs).sort((a, b) => a - b);
+    const goodThresh = sortedC[Math.min(MPPI_B - 1, Math.floor(MPPI_B * 0.25))];
+    lastRollouts = rollouts.map(r => ({ ...r, good: !r.collided && r.cost <= goodThresh }));
+
+    const isSlowZone = (wx, wy) => {
+      const gx = Math.floor(wx / RES), gy = Math.floor(wy / RES);
+      if (gx < 0 || gx >= W || gy < 0 || gy >= H) return false;
+      const i = gy * W + gx;
+      return terrain[i] === T_STAIR || terrain[i] === T_ROUGH || trav[i] >= 0.30;
+    };
+    const cy = Math.cos(robot.yaw), sy = Math.sin(robot.yaw);
+    lastSpeedLimited = isSlowZone(robot.x, robot.y) ||
+                       isSlowZone(robot.x + 0.20 * cy, robot.y + 0.20 * sy) ||
+                       isSlowZone(robot.x + 0.45 * cy, robot.y + 0.45 * sy);
+
+    let cmdVx = newVx[0], cmdWz = newWz[0];
+    if (lastSpeedLimited) cmdVx = clamp(cmdVx, -P.stair_vx, P.stair_vx);
+    previewCmd = { vx: cmdVx, wz: cmdWz };
+
+    if (!advanceRobot) {
+      rngSeed = savedSeed;
+      return;
+    }
+
+    robot.vx = clamp(robot.vx + clamp(cmdVx - robot.vx, -1.8 * MPPI_DT, 1.8 * MPPI_DT), -0.15, P.max_vx);
+    robot.wz = clamp(robot.wz + clamp(cmdWz - robot.wz, -4.5 * MPPI_DT, 4.5 * MPPI_DT), -2.2, 2.2);
+    robot.x += Math.cos(robot.yaw) * robot.vx * MPPI_DT;
+    robot.y += Math.sin(robot.yaw) * robot.vx * MPPI_DT;
+    robot.yaw = normAngle(robot.yaw + robot.wz * MPPI_DT);
+    gaitPhase += Math.abs(robot.vx) * 1.15 + Math.abs(robot.wz) * 0.25;
+    if (!drivenTrail.length || Math.hypot(robot.x - drivenTrail[drivenTrail.length - 1].x, robot.y - drivenTrail[drivenTrail.length - 1].y) >= 0.04) {
+      drivenTrail.push({ x: robot.x, y: robot.y });
+    }
+
+    for (let t = 0; t < MPPI_T - 1; t++) { nomVx[t] = nomVx[t + 1]; nomWz[t] = nomWz[t + 1]; }
+  }
+
+  // ===== 7. 高程分层设色 + 山体阴影缓存 + Go2 渲染 + 侧视高程剖面 =====
+  const canvas = document.getElementById('mapCanvas');
+  const ctx = canvas.getContext('2d');
+  const pCanvas = document.getElementById('profileCanvas');
+  const pCtx = pCanvas.getContext('2d');
+
+  function lerpRgb(c1, c2, t) {
+    t = clamp(t, 0, 1);
+    return [c1[0] + (c2[0] - c1[0]) * t, c1[1] + (c2[1] - c1[1]) * t, c1[2] + (c2[2] - c1[2]) * t];
+  }
+
+  // 精细分层设色表（一眼分辨 -0.35 / 0.00 / +0.12 / +0.24 / +0.36 / +0.55m）
+  const HYPSO_STOPS = [
+    [-0.35, [20, 26, 70]],
+    [-0.10, [36, 66, 114]],
+    [ 0.00, [42, 116, 128]],
+    [ 0.12, [58, 180, 112]],
+    [ 0.24, [238, 178, 52]],
+    [ 0.36, [244, 102, 58]],
+    [ 0.55, [196, 48, 82]]
+  ];
+  function hypsoColor(z) {
+    if (z <= HYPSO_STOPS[0][0]) return HYPSO_STOPS[0][1];
+    for (let i = 0; i < HYPSO_STOPS.length - 1; i++) {
+      const a = HYPSO_STOPS[i], b = HYPSO_STOPS[i + 1];
+      if (z <= b[0]) return lerpRgb(a[1], b[1], (z - a[0]) / (b[0] - a[0]));
+    }
+    return HYPSO_STOPS[HYPSO_STOPS.length - 1][1];
+  }
+
+  function rebuildBgCanvas(isLight) {
+    const img = bgCtx.createImageData(W, H);
+    const d = img.data;
+    const contourStep = curScene === 'slalom' ? 0.08 : 0.10;
+
+    for (let y = 0; y < H; y++) {
+      const py = H - 1 - y;
+      for (let x = 0; x < W; x++) {
+        const i = y * W + x;
+        const p = (py * W + x) * 4;
+        const z = cleanElev[i];
+        const zFinite = Number.isFinite(z);
+        const hs = hillshade[i];
+        let r = 30, g = 41, b = 59;
+
+        // 等高线边缘检测
+        let isContour = false;
+        if (zFinite && x < W - 1 && y < H - 1) {
+          const b0 = Math.floor((z + 0.008) / contourStep);
+          const zr = cleanElev[i + 1], zu = cleanElev[i + W];
+          if ((Number.isFinite(zr) && Math.floor((zr + 0.008) / contourStep) !== b0) ||
+              (Number.isFinite(zu) && Math.floor((zu + 0.008) / contourStep) !== b0)) {
+            isContour = true;
+          }
+        }
+
+        if (curLayer === 'elevation') {
+          if (!zFinite) { r = 46; g = 46; b = 54; }
+          else {
+            const c = hypsoColor(z);
+            r = c[0] * hs; g = c[1] * hs; b = c[2] * hs;
+            if (isContour) { r *= 0.68; g *= 0.68; b *= 0.68; }
+          }
+        } else if (curLayer === 'terrain') {
+          const tt = terrain[i];
+          const zLift = zFinite ? clamp(z * 1.4, -0.35, 0.45) : 0;
+          if (tt === T_UNKNOWN) { r = 64; g = 64; b = 74; }
+          else if (tt === T_FLAT) {
+            if (zFinite && z < -0.04) { r = 28; g = 44; b = 74; }
+            else {
+              const base = isLight ? [216, 232, 224] : [36, 62, 66];
+              const m = hs * (1.0 + zLift * 0.85);
+              r = base[0] * m; g = base[1] * m; b = base[2] * m;
+            }
+          } else if (tt === T_SLOPE) {
+            const m = hs * (0.90 + zLift * 0.70);
+            r = 56 * m; g = 189 * m; b = 248 * m;
+          } else if (tt === T_STAIR) {
+            const m = hs * (0.88 + zLift * 0.70);
+            r = 168 * m; g = 85 * m; b = 247 * m;
+          } else if (tt === T_ROUGH) {
+            if (curScene === 'stones') {
+              // 梅花桩：清晰画出官方绿色 200x200 方块顶面与 800x800 平台，地面间隙保持清爽底色
+              if (zFinite && z >= 0.06) {
+                r = 58 * hs; g = 178 * hs; b = 96 * hs;
+              } else {
+                const base = isLight ? [226, 224, 206] : [44, 52, 58];
+                r = base[0] * hs; g = base[1] * hs; b = base[2] * hs;
+              }
+            } else {
+              const hBoost = zFinite ? clamp(0.72 + (z + 0.08) * 2.4, 0.52, 1.38) : 1.0;
+              const m = hs * hBoost;
+              r = 240 * m; g = 118 * m; b = 32 * m;
+            }
+          } else {
+            r = 22 * hs; g = 24 * hs; b = 32 * hs;
+          }
+          if (isContour) { r *= 0.75; g *= 0.75; b *= 0.75; }
+        } else if (curLayer === 'traversability') {
+          if (occupancy[i] >= 50) { r = 22; g = 24; b = 30; }
+          else {
+            const t = clamp(trav[i], 0, 1);
+            r = (34 + 215 * t) * hs;
+            g = (197 - 120 * t) * hs;
+            b = (94 - 60 * t) * hs;
+          }
+        } else if (curLayer === 'esdf') {
+          if (occupancy[i] >= 50) { r = 20; g = 22; b = 28; }
+          else {
+            const t = clamp(esdf[i] / 0.85, 0, 1);
+            const c = hypsoColor(-0.25 + t * 0.80);
+            r = c[0] * (0.85 + 0.2 * hs); g = c[1] * (0.85 + 0.2 * hs); b = c[2] * (0.85 + 0.2 * hs);
+            if (Math.abs(esdf[i] - P.robot_radius) < 0.015) { r = 239; g = 68; b = 68; }
+          }
+        } else {
+          // 综合规划视图：底层立体高程着色 + 语义高亮 + 半透明红膨胀膜（绝不吞掉轮胎/台阶！）
+          const tt = terrain[i];
+          const zLift = zFinite ? clamp(z * 1.45, -0.35, 0.55) : 0;
+          if (occupancy[i] >= 50) {
+            if (zFinite && z < -0.15) { r = 16; g = 26; b = 52; } // 深坑
+            else { r = 26 * hs; g = 30 * hs; b = 38 * hs; }     // 高墙/立柱
+          } else if (tt === T_STAIR) {
+            const m = hs * (0.86 + zLift * 0.65);
+            r = 152 * m; g = 78 * m; b = 228 * m;
+          } else if (tt === T_SLOPE) {
+            const m = hs * (0.85 + zLift * 0.70);
+            r = 44 * m; g = 164 * m; b = 220 * m;
+          } else if (tt === T_ROUGH) {
+            if (curScene === 'stones') {
+              // 梅花桩：锐利凸起的绿色方块与平台顶面，地面间隙淡橙半透明提示可踏域
+              if (zFinite && z >= 0.06) {
+                r = 54 * hs; g = 176 * hs; b = 92 * hs;
+              } else {
+                const base = isLight ? [232, 226, 198] : [40, 48, 56];
+                r = (base[0] * 0.78 + 240 * 0.22) * hs;
+                g = (base[1] * 0.78 + 130 * 0.22) * hs;
+                b = (base[2] * 0.78 + 42 * 0.22) * hs;
+              }
+            } else {
+              // 轮胎阵等：按高度拉开胎肩拱顶与中心空腔的对比度
+              const hNorm = zFinite ? clamp((z + 0.08) / 0.25, 0, 1) : 0.5;
+              const c = lerpRgb(isLight ? [132, 92, 68] : [58, 42, 34], [248, 134, 42], hNorm);
+              r = c[0] * hs; g = c[1] * hs; b = c[2] * hs;
+            }
+          } else {
+            if (zFinite && z > 0.06) {
+              // 逐级抬升的平台明显更亮更暖（+0.12 / +0.24 / +0.36 一眼区分）
+              const c = lerpRgb(isLight ? [210, 228, 224] : [42, 64, 72], isLight ? [252, 220, 166] : [132, 118, 92], clamp(z / 0.36, 0, 1));
+              r = c[0] * hs; g = c[1] * hs; b = c[2] * hs;
+            } else if (zFinite && z < -0.04) {
+              r = 24 * hs; g = 42 * hs; b = 72 * hs;
+            } else {
+              const base = isLight ? [228, 236, 232] : [34, 49, 58];
+              r = base[0] * hs; g = base[1] * hs; b = base[2] * hs;
+            }
+          }
+          if (isContour) { r *= 0.72; g *= 0.72; b *= 0.72; }
+
+          // 半透明膨胀禁行膜（保留底层轮胎/台阶细节）
+          if (occupancy[i] < 50 && esdf[i] < P.robot_radius) {
+            const a = 0.28;
+            r = r * (1 - a) + 239 * a;
+            g = g * (1 - a) + 68 * a;
+            b = b * (1 - a) + 68 * a;
+          }
+          if (occupancy[i] < 50 && Math.abs(esdf[i] - P.robot_radius) < 0.015) {
+            r = 239; g = 68; b = 68;
+          }
+        }
+
+        d[p] = clamp(Math.round(r), 0, 255);
+        d[p + 1] = clamp(Math.round(g), 0, 255);
+        d[p + 2] = clamp(Math.round(b), 0, 255);
+        d[p + 3] = 255;
+      }
+    }
+    bgCtx.putImageData(img, 0, 0);
+    dirtyBg = false;
+    lastThemeLight = isLight;
+  }
+
+  // ===== 等比例 Unitree Go2 俯视绘制（四足收拢至真实 705×310mm 包络 + SE(2) 旋转矩形碰撞框）=====
+  function drawUnitreeGo2(ctx, px, py, yaw, scaleM, state, speedLimited) {
+    const L = GO2_LEN * scaleM;
+    const Wd = GO2_WID * scaleM;
+    const fpL = P.fp_len * scaleM;
+    const fpW = P.fp_wid * scaleM;
+
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(-yaw);
+
+    // 1. 真实 SE(2) 旋转矩形碰撞包络（根据机身边缘到最近障碍的实际 Signed ESDF 变色）
+    const boxColor = (state === 'FAILED' || go2MinEsdf < 0.03) ? 'rgba(239,68,68,0.92)'
+                   : (go2MinEsdf < 0.08) ? 'rgba(245,158,11,0.90)'
+                   : 'rgba(56,189,248,0.78)';
+    ctx.strokeStyle = boxColor;
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.rect(-fpL * 0.5, -fpW * 0.5, fpL, fpW);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 2. 前向 D455 深度相机 FOV 锥（柔和半透明）
+    const fovR = 0.85 * scaleM;
+    const grad = ctx.createRadialGradient(L * 0.45, 0, 2, L * 0.45, 0, fovR);
+    grad.addColorStop(0, 'rgba(56, 189, 248, 0.20)');
+    grad.addColorStop(1, 'rgba(56, 189, 248, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(L * 0.46, 0);
+    ctx.arc(L * 0.46, 0, fovR, -0.62, 0.62);
+    ctx.closePath();
+    ctx.fill();
+
+    // 3. 四条腿（收拢于真实 705×310mm 外廓内，对角小跑步态摆动）
+    const sA = Math.sin(gaitPhase) * L * 0.055;
+    const legs = [
+      { hx:  L * 0.29, hy: -Wd * 0.30, sw:  sA }, // FL
+      { hx:  L * 0.29, hy:  Wd * 0.30, sw: -sA }, // FR
+      { hx: -L * 0.29, hy: -Wd * 0.30, sw: -sA }, // RL
+      { hx: -L * 0.29, hy:  Wd * 0.30, sw:  sA }  // RR
+    ];
+    for (const lg of legs) {
+      const fx = lg.hx + lg.sw;
+      const fy = lg.hy < 0 ? -Wd * 0.46 : Wd * 0.46;
+      ctx.fillStyle = '#334155';
+      ctx.beginPath();
+      ctx.roundRect(lg.hx - L * 0.06, lg.hy - Wd * 0.12, L * 0.12, Wd * 0.24, 2.5);
+      ctx.fill();
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = Math.max(2.0, Wd * 0.10);
+      ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(lg.hx, lg.hy); ctx.lineTo(fx, fy); ctx.stroke();
+      ctx.fillStyle = '#0f172a';
+      ctx.beginPath(); ctx.arc(fx, fy, Math.max(2.0, Wd * 0.09), 0, Math.PI * 2); ctx.fill();
+    }
+
+    // 4. 机身阴影
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.32)';
+    ctx.beginPath();
+    ctx.roundRect(-L * 0.44 + 2, -Wd * 0.38 + 3, L * 0.88, Wd * 0.76, Wd * 0.24);
+    ctx.fill();
+
+    // 5. Go2 银白色切角流线机身外壳
+    const bodyGrad = ctx.createLinearGradient(-L * 0.4, -Wd * 0.36, L * 0.4, Wd * 0.36);
+    bodyGrad.addColorStop(0, '#cbd5e1');
+    bodyGrad.addColorStop(0.5, '#f8fafc');
+    bodyGrad.addColorStop(1, '#94a3b8');
+    ctx.fillStyle = bodyGrad;
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.roundRect(-L * 0.44, -Wd * 0.38, L * 0.88, Wd * 0.76, Wd * 0.24);
+    ctx.fill();
+    ctx.stroke();
+
+    // 6. 中央碳纤维上盖与侧散热槽
+    ctx.fillStyle = '#1e293b';
+    ctx.beginPath();
+    ctx.roundRect(-L * 0.28, -Wd * 0.24, L * 0.56, Wd * 0.48, Wd * 0.12);
+    ctx.fill();
+    ctx.fillStyle = '#475569';
+    ctx.beginPath();
+    ctx.roundRect(-L * 0.18, -Wd * 0.14, L * 0.30, Wd * 0.28, 3);
+    ctx.fill();
+
+    // 7. 机头 RealSense D455 双目条
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.roundRect(L * 0.38, -Wd * 0.21, L * 0.08, Wd * 0.42, 2);
+    ctx.fill();
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath(); ctx.arc(L * 0.44, -Wd * 0.10, 1.7, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(L * 0.44,  Wd * 0.10, 1.7, 0, Math.PI * 2); ctx.fill();
+
+    // 8. 机背 Livox Mid-360 激光雷达圆盘
+    ctx.fillStyle = '#64748b';
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.arc(L * 0.18, 0, Math.max(4.5, Wd * 0.19), 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath(); ctx.arc(L * 0.18, 0, Math.max(2.8, Wd * 0.12), 0, Math.PI * 2); ctx.fill();
+
+    // 9. 前额状态 LED 灯带
+    const ledColor = state === 'FAILED' ? '#ef4444'
+      : state === 'REACHED' ? '#22c55e'
+      : speedLimited ? '#f59e0b' : '#38bdf8';
+    ctx.strokeStyle = ledColor;
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(L * 0.34, -Wd * 0.26);
+    ctx.lineTo(L * 0.36, 0);
+    ctx.lineTo(L * 0.34,  Wd * 0.26);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  // ===== 侧视实时高程剖面图（一眼看清高度差与 Go2 姿态）=====
+  function drawSideProfile(isLight, fg) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const cw = Math.max(320, pCanvas.clientWidth || 720);
+    const ch = 128;
+    if (pCanvas.width !== Math.round(cw * dpr) || pCanvas.height !== Math.round(ch * dpr)) {
+      pCanvas.width = Math.round(cw * dpr);
+      pCanvas.height = Math.round(ch * dpr);
+    }
+
+    pCtx.save();
+    pCtx.scale(dpr, dpr);
+    pCtx.clearRect(0, 0, cw, ch);
+
+    const padL = 44, padR = 14, padT = 16, padB = 22;
+    const pw = cw - padL - padR, ph = ch - padT - padB;
+    const zMin = -0.38, zMax = 0.56;
+    const zToY = (z) => padT + (1 - (z - zMin) / (zMax - zMin)) * ph;
+
+    // 采样沿 activePath（若无路径则沿 y = robot.y 水平横切）
+    const samples = [];
+    let totalS = 0;
+    if (activePath.length >= 2) {
+      samples.push({ x: activePath[0].x, y: activePath[0].y, s: 0 });
+      for (let i = 1; i < activePath.length; i++) {
+        const seg = Math.hypot(activePath[i].x - activePath[i - 1].x, activePath[i].y - activePath[i - 1].y);
+        totalS += seg;
+        samples.push({ x: activePath[i].x, y: activePath[i].y, s: totalS });
+      }
+    } else {
+      const N = 160;
+      for (let i = 0; i <= N; i++) {
+        const wx = 0.25 + (MAP_W_M - 0.50) * (i / N);
+        samples.push({ x: wx, y: robot.y, s: wx });
+      }
+      totalS = MAP_W_M - 0.50;
+    }
+    const sStart = samples[0].s;
+    const sSpan = Math.max(0.5, totalS - sStart);
+    const sToX = (s) => padL + ((s - sStart) / sSpan) * pw;
+
+    // 水平高度参考虚线
+    const refs = [-0.30, 0.00, 0.12, 0.24, 0.36];
+    pCtx.font = '10px ui-monospace, SFMono-Regular, monospace';
+    pCtx.textAlign = 'right'; pCtx.textBaseline = 'middle';
+    for (const zr of refs) {
+      const py = zToY(zr);
+      pCtx.strokeStyle = zr === 0 ? (isLight ? 'rgba(15,23,42,0.28)' : 'rgba(255,255,255,0.26)')
+                                  : (isLight ? 'rgba(15,23,42,0.10)' : 'rgba(255,255,255,0.09)');
+      pCtx.setLineDash(zr === 0 ? [] : [3, 3]);
+      pCtx.lineWidth = 1;
+      pCtx.beginPath(); pCtx.moveTo(padL, py); pCtx.lineTo(cw - padR, py); pCtx.stroke();
+      pCtx.setLineDash([]);
+      pCtx.fillStyle = isLight ? '#475569' : '#94a3b8';
+      pCtx.fillText(`${zr >= 0 ? '+' : ''}${zr.toFixed(2)}m`, padL - 5, py);
+    }
+
+    // 填充剖面曲线
+    const getInfo = (wx, wy) => {
+      const gx = clamp(Math.floor(wx / RES), 0, W - 1);
+      const gy = clamp(Math.floor(wy / RES), 0, H - 1);
+      const idx = gy * W + gx;
+      return { z: Number.isFinite(cleanElev[idx]) ? cleanElev[idx] : 0, t: terrain[idx] };
+    };
+    const pts = samples.map(sp => ({ s: sp.s, x: sp.x, y: sp.y, ...getInfo(sp.x, sp.y) }));
+
+    // 地形着色段填充
+    const baseY = zToY(zMin);
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i], b = pts[i + 1];
+      const col = a.t === T_STAIR ? 'rgba(168,85,247,0.42)'
+                : a.t === T_SLOPE ? 'rgba(56,189,248,0.40)'
+                : a.t === T_ROUGH ? 'rgba(249,115,22,0.45)'
+                : a.t === T_LETHAL ? 'rgba(239,68,68,0.40)'
+                : 'rgba(52,211,153,0.22)';
+      pCtx.fillStyle = col;
+      pCtx.beginPath();
+      pCtx.moveTo(sToX(a.s), baseY);
+      pCtx.lineTo(sToX(a.s), zToY(a.z));
+      pCtx.lineTo(sToX(b.s), zToY(b.z));
+      pCtx.lineTo(sToX(b.s), baseY);
+      pCtx.closePath();
+      pCtx.fill();
+    }
+
+    // 顶部地形轮廓线
+    pCtx.strokeStyle = isLight ? '#0f172a' : '#e2e8f0';
+    pCtx.lineWidth = 2;
+    pCtx.beginPath();
+    pts.forEach((pt, idx) => {
+      const px = sToX(pt.s), py = zToY(pt.z);
+      if (idx === 0) pCtx.moveTo(px, py); else pCtx.lineTo(px, py);
+    });
+    pCtx.stroke();
+
+    // 在剖面图上同步绘制侧视 Unitree Go2
+    let bestI = 0, bestD = 1e9;
+    for (let i = 0; i < pts.length; i++) {
+      const dd = Math.hypot(pts[i].x - robot.x, pts[i].y - robot.y);
+      if (dd < bestD) { bestD = dd; bestI = i; }
+    }
+    const gPt = pts[bestI];
+    const gPrev = pts[Math.max(0, bestI - 2)], gNext = pts[Math.min(pts.length - 1, bestI + 2)];
+    const slopeAng = Math.atan2(gNext.z - gPrev.z, Math.max(0.05, gNext.s - gPrev.s));
+    const gx = sToX(gPt.s), gy = zToY(gPt.z);
+
+    pCtx.save();
+    pCtx.translate(gx, gy);
+    pCtx.rotate(-clamp(slopeAng, -0.5, 0.5));
+    // 简化高颜值侧视 Go2 剪影
+    const legSw = Math.sin(gaitPhase) * 3.5;
+    pCtx.strokeStyle = isLight ? '#334155' : '#94a3b8';
+    pCtx.lineWidth = 2.2; pCtx.lineCap = 'round';
+    pCtx.beginPath(); pCtx.moveTo(-10, -14); pCtx.lineTo(-10 - legSw, 0); pCtx.stroke();
+    pCtx.beginPath(); pCtx.moveTo( 10, -14); pCtx.lineTo( 10 + legSw, 0); pCtx.stroke();
+    pCtx.fillStyle = '#f1f5f9'; pCtx.strokeStyle = '#0f172a'; pCtx.lineWidth = 1.2;
+    pCtx.beginPath(); pCtx.roundRect(-14, -22, 28, 10, 4); pCtx.fill(); pCtx.stroke();
+    // 机背 Mid-360
+    pCtx.fillStyle = '#1e293b'; pCtx.fillRect(6, -26, 6, 4);
+    // 机头 LED
+    pCtx.fillStyle = lastSpeedLimited ? '#f59e0b' : '#38bdf8';
+    pCtx.fillRect(11, -19, 3.5, 3);
+    pCtx.restore();
+
+    // 悬停同步指针
+    if (hoverWorld) {
+      let hi = 0, hd = 1e9;
+      for (let i = 0; i < pts.length; i++) {
+        const dd = Math.hypot(pts[i].x - hoverWorld.wx, pts[i].y - hoverWorld.wy);
+        if (dd < hd) { hd = dd; hi = i; }
+      }
+      if (hd < 0.55) {
+        const hp = pts[hi], hx = sToX(hp.s), hy = zToY(hp.z);
+        pCtx.strokeStyle = 'rgba(245, 158, 11, 0.75)';
+        pCtx.setLineDash([2, 2]);
+        pCtx.beginPath(); pCtx.moveTo(hx, padT); pCtx.lineTo(hx, baseY); pCtx.stroke();
+        pCtx.setLineDash([]);
+        pCtx.fillStyle = '#f59e0b';
+        pCtx.beginPath(); pCtx.arc(hx, hy, 3.5, 0, Math.PI * 2); pCtx.fill();
+      }
+    }
+
+    // X 轴里程标签
+    pCtx.fillStyle = isLight ? '#475569' : '#94a3b8';
+    pCtx.textAlign = 'center'; pCtx.textBaseline = 'top';
+    for (let k = 0; k <= 5; k++) {
+      const s = sStart + sSpan * (k / 5);
+      pCtx.fillText(`${s.toFixed(1)}m`, sToX(s), baseY + 5);
+    }
+    pCtx.restore();
+  }
+
+  function draw() {
+    const isLight = document.documentElement.classList.contains('light');
+    const css = getComputedStyle(document.documentElement);
+    const fg = css.getPropertyValue('--foreground').trim() || (isLight ? '#0f172a' : '#f1f5f9');
+
+    if (dirtyBg || lastThemeLight !== isLight) rebuildBgCanvas(isLight);
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const cw = Math.max(320, canvas.clientWidth || 720);
+    const ch = Math.round(cw * (H / W));
+    if (canvas.width !== Math.round(cw * dpr) || canvas.height !== Math.round(ch * dpr)) {
+      canvas.width = Math.round(cw * dpr);
+      canvas.height = Math.round(ch * dpr);
+    }
+
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(bgCanvas, 0, 0, cw, ch);
+    ctx.imageSmoothingEnabled = true;
+
+    const toPx = (wx, wy) => [wx / MAP_W_M * cw, (1 - wy / MAP_H_M) * ch];
+    const scaleM = cw / MAP_W_M;
+
+    // 1m 淡网格
+    ctx.strokeStyle = isLight ? 'rgba(15,23,42,0.08)' : 'rgba(255,255,255,0.07)';
+    ctx.lineWidth = 1;
+    for (let m = 1; m < MAP_W_M; m++) {
+      const [px] = toPx(m, 0);
+      ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, ch); ctx.stroke();
+    }
+    for (let m = 1; m < MAP_H_M; m++) {
+      const [, py] = toPx(0, m);
+      ctx.beginPath(); ctx.moveTo(0, py); ctx.lineTo(cw, py); ctx.stroke();
+    }
+
+    // 绕桩必达圈 + S 弯顺序门点编号可视化
+    const sc = SCENES[curScene];
+    if (sc.mustReach && sc.mustReach.length) {
+      ctx.strokeStyle = 'rgba(239, 68, 68, 0.85)';
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([4, 3]);
+      for (const mr of sc.mustReach) {
+        const [mx, my] = toPx(mr.x, mr.y);
+        ctx.beginPath(); ctx.arc(mx, my, 0.15 * scaleM, 0, Math.PI * 2); ctx.stroke();
+      }
+      ctx.setLineDash([]);
+    }
+    if (curScene === 'slalom' && activeWaypoints.length > 1) {
+      ctx.font = '700 9px ui-monospace, SFMono-Regular, monospace';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      for (let wi = 0; wi < activeWaypoints.length - 1; wi++) {
+        const wp = activeWaypoints[wi];
+        const [wx, wy] = toPx(wp.x, wp.y);
+        ctx.fillStyle = wi === 7 ? '#ef4444' : 'rgba(56, 189, 248, 0.88)';
+        ctx.beginPath(); ctx.arc(wx, wy, 7, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 1; ctx.stroke();
+        ctx.fillStyle = '#0f172a';
+        ctx.fillText(String(wi + 1), wx, wy + 0.5);
+      }
+    }
+
+    // 高度标注徽章
+    if (document.getElementById('chkLabels').checked && sc.labels) {
+      ctx.font = '600 10px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      for (const lb of sc.labels) {
+        const [lx, ly] = toPx(lb.x, lb.y);
+        const tw = ctx.measureText(lb.text).width;
+        const bh = lb.sub ? 22 : 15;
+        const bw = Math.max(tw, lb.sub ? ctx.measureText(lb.sub).width : 0) + 10;
+        ctx.fillStyle = isLight ? 'rgba(255,255,255,0.78)' : 'rgba(15,23,42,0.72)';
+        ctx.strokeStyle = isLight ? 'rgba(15,23,42,0.18)' : 'rgba(255,255,255,0.18)';
+        ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.roundRect(lx - bw / 2, ly - bh / 2, bw, bh, 4); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = isLight ? '#0f172a' : '#f1f5f9';
+        ctx.fillText(lb.text, lx, lb.sub ? ly - 4 : ly);
+        if (lb.sub) {
+          ctx.font = '9px ui-monospace, SFMono-Regular, monospace';
+          ctx.fillStyle = isLight ? '#475569' : '#94a3b8';
+          ctx.fillText(lb.sub, lx, ly + 6);
+          ctx.font = '600 10px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        }
+      }
+    }
+
+    // 0. 钉住的对比残影（粉色虚线 = 改前全局路径，白色虚线 = 改前 MPPI 预测）
+    if (ghostSnap) {
+      if (ghostSnap.path && ghostSnap.path.length > 1) {
+        ctx.strokeStyle = 'rgba(244, 114, 182, 0.90)';
+        ctx.setLineDash([6, 4]); ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ghostSnap.path.forEach((p, idx) => {
+          const [px, py] = toPx(p.x, p.y);
+          if (idx === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        });
+        ctx.stroke(); ctx.setLineDash([]);
+      }
+      if (ghostSnap.pred && ghostSnap.pred.length > 1) {
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+        ctx.setLineDash([4, 3]); ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ghostSnap.pred.forEach((p, idx) => {
+          const [px, py] = toPx(p.x, p.y);
+          if (idx === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        });
+        ctx.stroke(); ctx.setLineDash([]);
+      }
+    }
+
+    // 实走尾迹
+    if (drivenTrail.length > 1) {
+      ctx.strokeStyle = 'rgba(52, 211, 153, 0.78)';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      drivenTrail.forEach((p, idx) => {
+        const [px, py] = toPx(p.x, p.y);
+        if (idx === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      });
+      ctx.stroke();
+    }
+
+    // A* 原始路径
+    if (document.getElementById('chkRaw').checked && rawPath.length > 1) {
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      rawPath.forEach((p, idx) => {
+        const [px, py] = toPx(p.x, p.y);
+        if (idx === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      });
+      ctx.stroke();
+    }
+
+    // LOS 抽稀拐点
+    if (document.getElementById('chkLos').checked && losPath.length > 1) {
+      ctx.strokeStyle = 'rgba(245, 158, 11, 0.85)';
+      ctx.setLineDash([5, 4]); ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      losPath.forEach((p, idx) => {
+        const [px, py] = toPx(p.x, p.y);
+        if (idx === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      });
+      ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = '#f59e0b';
+      for (const p of losPath) {
+        const [px, py] = toPx(p.x, p.y);
+        ctx.beginPath(); ctx.arc(px, py, 3.2, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+
+    // B 样条平滑轨迹
+    if (document.getElementById('chkBspline').checked && bsplinePath.length > 1) {
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      bsplinePath.forEach((p, idx) => {
+        const [px, py] = toPx(p.x, p.y);
+        if (idx === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      });
+      ctx.stroke();
+    }
+
+    // MPPI 采样束
+    if (document.getElementById('chkMppi').checked && lastRollouts.length) {
+      const [rx, ry] = toPx(robot.x, robot.y);
+      for (let i = 0; i < lastRollouts.length; i += 2) {
+        const r = lastRollouts[i];
+        if (r.pts.length < 2) continue;
+        ctx.strokeStyle = r.collided ? 'rgba(239, 68, 68, 0.24)'
+          : r.good ? 'rgba(34, 197, 94, 0.42)' : 'rgba(148, 163, 184, 0.16)';
+        ctx.lineWidth = r.good ? 1.4 : 0.9;
+        ctx.beginPath(); ctx.moveTo(rx, ry);
+        for (const p of r.pts) { const [px, py] = toPx(p.x, p.y); ctx.lineTo(px, py); }
+        ctx.stroke();
+      }
+      if (predictedPts.length > 1) {
+        ctx.strokeStyle = '#22c55e'; ctx.lineWidth = 3.2;
+        ctx.beginPath(); ctx.moveTo(rx, ry);
+        for (const p of predictedPts) { const [px, py] = toPx(p.x, p.y); ctx.lineTo(px, py); }
+        ctx.stroke();
+      }
+    }
+
+    // 终点标记
+    const [gx, gy] = toPx(goal.x, goal.y);
+    ctx.fillStyle = '#ec4899';
+    ctx.beginPath(); ctx.arc(gx, gy, 7, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.stroke();
+
+    // 实时计算 Go2 当前 SE(2) 旋转矩形到最近障碍物的真实净距
+    go2MinEsdf = evalFootprintMinEsdf(robot.x, robot.y, robot.yaw, buildFootprintSamples(P.fp_len, P.fp_wid));
+
+    // 等比例 Unitree Go2 机器狗
+    const [rx, ry] = toPx(robot.x, robot.y);
+    drawUnitreeGo2(ctx, rx, ry, robot.yaw, scaleM, navState, lastSpeedLimited);
+
+    ctx.restore();
+
+    drawSideProfile(isLight, fg);
+    updateStats();
+  }
+
+  function updateStats() {
+    const gx = clamp(Math.floor(robot.x / RES), 0, W - 1);
+    const gy = clamp(Math.floor(robot.y / RES), 0, H - 1);
+    const idx = gy * W + gx;
+    const tt = terrain[idx];
+    const stEl = document.getElementById('statState');
+    stEl.textContent = navState;
+    stEl.style.color = navState === 'RUNNING' ? 'var(--success)' : navState === 'FAILED' ? 'var(--error)' : 'var(--primary)';
+    const zVal = Number.isFinite(cleanElev[idx]) ? cleanElev[idx].toFixed(2) : 'NaN';
+    document.getElementById('statTerrain').textContent = `${TERRAIN_NAMES[tt]} | z=${zVal}m`;
+    document.getElementById('statPlan').textContent = rawPath.length ? `耗时 ${planTimeMs.toFixed(1)} ms` : '规划失败 (路径阻断)';
+    document.getElementById('statPlanDetail').textContent = `A*=${rawPath.length} | LOS=${losPath.length} | B样条=${bsplinePath.length}`;
+    document.getElementById('statVel').textContent = playing
+      ? `vx=${robot.vx.toFixed(2)} m/s | wz=${robot.wz.toFixed(2)}`
+      : `预测 vx=${previewCmd.vx.toFixed(2)} | wz=${previewCmd.wz.toFixed(2)}`;
+    document.getElementById('statSpeedCap').textContent = lastSpeedLimited ? `⚠ 地形限速 (≤${P.stair_vx.toFixed(2)} m/s)` : `巡航上限 ${P.max_vx.toFixed(2)} m/s`;
+    document.getElementById('statEss').textContent = `ESS=${lastEss.toFixed(1)}/${MPPI_B} | λ=${lastTemp.toFixed(2)}`;
+    document.getElementById('statCollision').textContent = `机身净距 ${go2MinEsdf > -10 ? go2MinEsdf.toFixed(2) + 'm' : '越界'} | 淘汰 ${(lastCollidedRatio * 100).toFixed(0)}%`;
+    updateDiffBanner();
+  }
+
+  function calcPathLen(pts) {
+    let s = 0;
+    for (let i = 1; i < pts.length; i++) s += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+    return s;
+  }
+  function calcPathMinEsdf(pts) {
+    if (!pts.length) return NaN;
+    let m = 1e9;
+    for (const p of pts) {
+      const es = sampleBilinearGrad(signedEsdf, p.x, p.y);
+      if (es && es.val < m) m = es.val;
+    }
+    return m < 1e8 ? m : NaN;
+  }
+  function captureGhost(label) {
+    ghostSnap = {
+      label: label || '改前基线',
+      path: bsplinePath.map(p => ({ ...p })),
+      pred: predictedPts.map(p => ({ ...p })),
+      len: calcPathLen(bsplinePath),
+      minClear: calcPathMinEsdf(bsplinePath),
+      vx: previewCmd.vx
+    };
+    document.getElementById('btnPinGhost').textContent = '📌 取消对比残影';
+  }
+  function clearGhost() {
+    ghostSnap = null;
+    document.getElementById('btnPinGhost').textContent = '📌 钉住对比残影';
+    document.getElementById('diffBanner').classList.add('hidden');
+  }
+  function updateDiffBanner() {
+    const b = document.getElementById('diffBanner');
+    if (!ghostSnap) { b.classList.add('hidden'); return; }
+    b.classList.remove('hidden');
+    const curLen = calcPathLen(bsplinePath);
+    const curMin = calcPathMinEsdf(bsplinePath);
+    const lenStr = bsplinePath.length ? `${curLen.toFixed(2)}m (${curLen >= ghostSnap.len ? '+' : ''}${(curLen - ghostSnap.len).toFixed(2)}m)` : '规划失败!';
+    const clrStr = Number.isFinite(curMin) ? `${curMin.toFixed(2)}m` : '--';
+    const oldClr = Number.isFinite(ghostSnap.minClear) ? `${ghostSnap.minClear.toFixed(2)}m` : '--';
+    document.getElementById('diffText').textContent =
+      `残影对比 [${ghostSnap.label}]：粉红=原轨(${ghostSnap.len.toFixed(2)}m / 净距${oldClr}) → 蓝线=${lenStr} / 净距${clrStr} ｜ 预测vx ${ghostSnap.vx.toFixed(2)} → ${previewCmd.vx.toFixed(2)} m/s`;
+  }
+
+  // ===== 8. UI 绑定与防卡顿 rAF 合并 =====
+  const SLIDER_MAP = [
+    ['p_h_max', 'h_max', 'val_h_max', v => `${v.toFixed(2)} m`],
+    ['p_h_flat', 'h_flat', 'val_h_flat', v => `${v.toFixed(2)} m`],
+    ['p_max_slope_deg', 'max_slope_deg', 'val_max_slope_deg', v => `${v.toFixed(0)}°`],
+    ['p_rough_cost', 'rough_cost', 'val_rough_cost', v => v.toFixed(2)],
+    ['p_robot_radius', 'robot_radius', 'val_robot_radius', v => `${v.toFixed(2)} m`],
+    ['p_fp_len', 'fp_len', 'val_fp_len', v => `${v.toFixed(2)} m`],
+    ['p_fp_wid', 'fp_wid', 'val_fp_wid', v => `${v.toFixed(2)} m`],
+    ['p_pf_weight', 'pf_weight', 'val_pf_weight', v => v.toFixed(2)],
+    ['p_trav_weight', 'trav_weight', 'val_trav_weight', v => v.toFixed(1)],
+    ['p_los_trav', 'los_trav', 'val_los_trav', v => v.toFixed(2)],
+    ['p_obs_dist', 'obs_dist', 'val_obs_dist', v => `${v.toFixed(2)} m`],
+    ['p_lam_dist', 'lam_dist', 'val_lam_dist', v => v.toFixed(1)],
+    ['p_lam_smooth', 'lam_smooth', 'val_lam_smooth', v => v.toFixed(1)],
+    ['p_lam_trav', 'lam_trav', 'val_lam_trav', v => v.toFixed(2)],
+    ['p_wz_std', 'wz_std', 'val_wz_std', v => v.toFixed(2)],
+    ['p_wz_alpha', 'wz_alpha', 'val_wz_alpha', v => v.toFixed(2)],
+    ['p_ess_ratio', 'ess_ratio', 'val_ess_ratio', v => `${Math.round(v * 100)}%`],
+    ['p_esdf_safe', 'esdf_safe', 'val_esdf_safe', v => `${v.toFixed(2)} m`],
+    ['p_lat_w', 'lat_w', 'val_lat_w', v => v.toFixed(0)],
+    ['p_mppi_trav', 'mppi_trav', 'val_mppi_trav', v => v.toFixed(1)],
+    ['p_stair_vx', 'stair_vx', 'val_stair_vx', v => `${v.toFixed(2)} m/s`],
+    ['p_curv_gain', 'curv_gain', 'val_curv_gain', v => v.toFixed(1)]
+  ];
+  const CHECK_MAP = [
+    ['p_hole_fill', 'hole_fill'],
+    ['p_despike', 'despike'],
+    ['p_allow_rough', 'allow_rough'],
+    ['p_side_walls', 'side_walls']
+  ];
+
+  function syncInputsFromParams() {
+    for (const [id, key, valId, fmt] of SLIDER_MAP) {
+      document.getElementById(id).value = P[key];
+      document.getElementById(valId).textContent = fmt(P[key]);
+    }
+    for (const [id, key] of CHECK_MAP) {
+      document.getElementById(id).checked = !!P[key];
+    }
+  }
+
+  const MPPI_ONLY_KEYS = new Set(['fp_len', 'fp_wid', 'wz_std', 'wz_alpha', 'ess_ratio', 'esdf_safe', 'lat_w', 'mppi_trav', 'stair_vx', 'curv_gain']);
+  let pendingRecompute = false, pendingMode = 'all';
+  function scheduleRecompute(mode = 'all') {
+    const rank = { mppi: 1, plan: 2, all: 3 };
+    if (rank[mode] > rank[pendingMode] || !pendingRecompute) pendingMode = mode;
+    if (pendingRecompute) return;
+    pendingRecompute = true;
+    requestAnimationFrame(() => {
+      const m = pendingMode;
+      pendingRecompute = false;
+      if (m === 'all') { analyzeElevation(); planGlobal(); }
+      else if (m === 'plan') { dirtyBg = true; planGlobal(); }
+      else if (!playing) { stepMppi(false); }
+      draw();
+    });
+  }
+
+  function recomputeAll() {
+    analyzeElevation();
+    planGlobal();
+    draw();
+  }
+
+  for (const [id, key, valId, fmt] of SLIDER_MAP) {
+    document.getElementById(id).addEventListener('input', (e) => {
+      P[key] = parseFloat(e.target.value);
+      document.getElementById(valId).textContent = fmt(P[key]);
+      const mode = (key === 'h_max' || key === 'h_flat' || key === 'max_slope_deg' || key === 'rough_cost')
+        ? 'all' : MPPI_ONLY_KEYS.has(key) ? 'mppi' : 'plan';
+      scheduleRecompute(mode);
+    });
+  }
+  for (const [id, key] of CHECK_MAP) {
+    document.getElementById(id).addEventListener('change', (e) => {
+      P[key] = e.target.checked;
+      recomputeAll();
+    });
+  }
+
+  function setActiveButtons(selector, attr, val) {
+    document.querySelectorAll(selector).forEach(btn => {
+      const on = btn.getAttribute(attr) === val;
+      btn.style.background = on ? 'var(--primary)' : 'var(--secondary)';
+      btn.style.color = on ? 'var(--primary-foreground)' : 'var(--secondary-foreground)';
+    });
+  }
+
+  function loadScene(key) {
+    curScene = key;
+    playing = false; syncPlayBtn();
+    clearGhost();
+    const sc = SCENES[key];
+    P = { ...sc.defaults };
+    robot = { ...sc.start, vx: 0, wz: 0 };
+    goal = { ...sc.goal };
+    activeWaypoints = sc.waypoints ? sc.waypoints.map(p => ({ ...p })) : [];
+    resetMppi();
+    buildSceneElevation(key);
+    syncInputsFromParams();
+    document.getElementById('sceneHint').innerHTML = sc.hint;
+    setActiveButtons('.scene-btn', 'data-scene', key);
+    recomputeAll();
+  }
+
+  function switchTab(t) {
+    setActiveButtons('.tab-btn', 'data-tab', t);
+    document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
+    document.getElementById('panel-' + t).classList.remove('hidden');
+  }
+  function switchLayer(l) {
+    curLayer = l; dirtyBg = true;
+    setActiveButtons('.layer-btn', 'data-layer', l);
+  }
+
+  function runExperiment(exp) {
+    if (exp === 'h_max_kill') {
+      loadScene('gully_stairs'); switchLayer('terrain'); switchTab('elev');
+      captureGhost('h_max=0.24');
+      P.h_max = 0.10; syncInputsFromParams(); recomputeAll();
+    } else if (exp === 'trav_detour') {
+      loadScene('gully_stairs'); switchLayer('composite'); switchTab('astar');
+      captureGhost('trav_w=1.0 爬台阶');
+      P.trav_weight = 5.5; syncInputsFromParams(); recomputeAll();
+    } else if (exp === 'los_cut') {
+      loadScene('gully_stairs'); switchLayer('composite'); switchTab('astar');
+      P.trav_weight = 5.5; syncInputsFromParams(); recomputeAll();
+      captureGhost('los=0.15 防切台阶');
+      P.los_trav = 0.95; syncInputsFromParams(); recomputeAll();
+    } else if (exp === 'bridge_block') {
+      loadScene('bridge'); switchLayer('esdf'); switchTab('astar');
+      captureGhost('r=0.10 正常过桥');
+      P.robot_radius = 0.22; syncInputsFromParams(); recomputeAll();
+    } else if (exp === 'mppi_jitter') {
+      loadScene('slalom'); switchLayer('composite'); switchTab('mppi');
+      captureGhost('α=0.86 平滑采样束');
+      P.wz_alpha = 0.0; P.wz_std = 0.90; syncInputsFromParams(); stepMppi(false); draw();
+    } else if (exp === 'stair_hesitate') {
+      loadScene('gully_stairs'); switchLayer('composite'); switchTab('mppi');
+      robot = { x: 1.45, y: 1.95, yaw: 0.0, vx: 0.0, wz: 0.0 };
+      resetMppi(); planGlobal(); draw();
+      captureGhost('w=1.2 正常上台阶');
+      P.mppi_trav = 18.0; syncInputsFromParams(); stepMppi(false); draw();
+    }
+  }
+  document.querySelectorAll('.exp-btn').forEach(b =>
+    b.addEventListener('click', () => runExperiment(b.getAttribute('data-exp')))
+  );
+  document.getElementById('btnPinGhost').addEventListener('click', () => {
+    if (ghostSnap) clearGhost(); else captureGhost('手动基线');
+    draw();
+  });
+  document.getElementById('btnClearGhost').addEventListener('click', () => { clearGhost(); draw(); });
+
+  document.querySelectorAll('.scene-btn').forEach(b =>
+    b.addEventListener('click', () => loadScene(b.getAttribute('data-scene')))
+  );
+  document.querySelectorAll('.layer-btn').forEach(b =>
+    b.addEventListener('click', () => {
+      curLayer = b.getAttribute('data-layer');
+      dirtyBg = true;
+      setActiveButtons('.layer-btn', 'data-layer', curLayer);
+      draw();
+    })
+  );
+  document.querySelectorAll('.tool-btn').forEach(b =>
+    b.addEventListener('click', () => {
+      curTool = b.getAttribute('data-tool');
+      setActiveButtons('.tool-btn', 'data-tool', curTool);
+    })
+  );
+  document.querySelectorAll('.tab-btn').forEach(b =>
+    b.addEventListener('click', () => {
+      const t = b.getAttribute('data-tab');
+      setActiveButtons('.tab-btn', 'data-tab', t);
+      document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
+      document.getElementById('panel-' + t).classList.remove('hidden');
+    })
+  );
+  ['chkRaw', 'chkLos', 'chkBspline', 'chkMppi', 'chkLabels'].forEach(id =>
+    document.getElementById(id).addEventListener('change', draw)
+  );
+
+  function syncPlayBtn() {
+    document.getElementById('btnPlay').textContent = playing ? '⏸ 暂停 MPPI' : '▶ 播放 MPPI';
+  }
+  function loop() {
+    if (!playing) return;
+    stepMppi();
+    draw();
+    if (playing) rafTimer = setTimeout(loop, 45);
+  }
+  document.getElementById('btnPlay').addEventListener('click', () => {
+    if (navState === 'REACHED' || navState === 'FAILED') {
+      robot = { ...SCENES[curScene].start, vx: 0, wz: 0 };
+      resetMppi(); planGlobal();
+    }
+    playing = !playing; syncPlayBtn();
+    if (playing) loop();
+  });
+  document.getElementById('btnStep').addEventListener('click', () => {
+    playing = false; syncPlayBtn();
+    stepMppi(); draw();
+  });
+  document.getElementById('btnResetRobot').addEventListener('click', () => {
+    playing = false; syncPlayBtn();
+    const sc = SCENES[curScene];
+    robot = { ...sc.start, vx: 0, wz: 0 };
+    goal = { ...sc.goal };
+    activeWaypoints = sc.waypoints ? sc.waypoints.map(p => ({ ...p })) : [];
+    resetMppi(); planGlobal(); draw();
+  });
+  document.getElementById('btnResetParams').addEventListener('click', () => {
+    clearGhost();
+    P = { ...SCENES[curScene].defaults };
+    syncInputsFromParams();
+    recomputeAll();
+  });
+
+  // 画布鼠标交互（悬停同步剖面指针 + 设终点 / 画障碍）
+  let dragging = false;
+  function getCanvasWorld(e) {
+    const rect = canvas.getBoundingClientRect();
+    const rx = clamp((e.clientX - rect.left) / rect.width, 0, 0.9999);
+    const ry = clamp(1 - (e.clientY - rect.top) / rect.height, 0, 0.9999);
+    return { wx: rx * MAP_W_M, wy: ry * MAP_H_M };
+  }
+  function applyCanvasTool(e) {
+    const { wx, wy } = getCanvasWorld(e);
+    if (curTool === 'goal') {
+      goal = { x: wx, y: wy };
+      const sc = SCENES[curScene];
+      if (curScene === 'slalom' && sc.waypoints && Math.hypot(wx - sc.goal.x, wy - sc.goal.y) <= 0.50) {
+        activeWaypoints = sc.waypoints.map(p => ({ ...p }));
+        activeWaypoints[activeWaypoints.length - 1] = { x: wx, y: wy };
+      } else {
+        activeWaypoints = [];
+      }
+      resetMppi(); planGlobal(); draw();
+    } else {
+      const gx = Math.floor(wx / RES), gy = Math.floor(wy / RES);
+      const val = curTool === 'obstacle' ? 1 : 0;
+      for (let dy = -2; dy <= 2; dy++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          const nx = gx + dx, ny = gy + dy;
+          if (nx > 0 && nx < W - 1 && ny > 0 && ny < H - 1) userWall[ny * W + nx] = val;
+        }
+      }
+      recomputeAll();
+    }
+  }
+  canvas.addEventListener('pointerdown', (e) => { dragging = true; applyCanvasTool(e); });
+  window.addEventListener('pointerup', () => { dragging = false; });
+  canvas.addEventListener('pointerleave', () => { hoverWorld = null; drawSideProfile(document.documentElement.classList.contains('light'), '#f1f5f9'); });
+  canvas.addEventListener('pointermove', (e) => {
+    const { wx, wy } = getCanvasWorld(e);
+    hoverWorld = { wx, wy };
+    const gx = clamp(Math.floor(wx / RES), 0, W - 1);
+    const gy = clamp(Math.floor(wy / RES), 0, H - 1);
+    const i = gy * W + gx;
+    const zStr = Number.isFinite(cleanElev[i]) ? `${cleanElev[i].toFixed(3)}m` : 'NaN';
+    document.getElementById('hoverProbe').textContent =
+      `(${wx.toFixed(2)}, ${wy.toFixed(2)})m | z=${zStr} | ${TERRAIN_NAMES[terrain[i]]} | ESDF=${signedEsdf[i].toFixed(2)}m | trav=${trav[i].toFixed(2)}`;
+    if (dragging && curTool !== 'goal') applyCanvasTool(e);
+    else drawSideProfile(document.documentElement.classList.contains('light'), '#f1f5f9');
+  });
+
+  window.addEventListener('resize', draw);
+  window.addEventListener('themechange', () => { dirtyBg = true; draw(); });
+
+  setActiveButtons('.layer-btn', 'data-layer', curLayer);
+  setActiveButtons('.tool-btn', 'data-tool', curTool);
+  setActiveButtons('.tab-btn', 'data-tab', 'elev');
+  loadScene('gully_stairs');
+})();
+</script>
+</body>
+</html>

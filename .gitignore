@@ -1,0 +1,12 @@
+# Build & ROS 2 runtime artifacts
+build/
+build_standalone/
+install/
+log/
+
+# Python / editor / temporary caches
+__pycache__/
+*.pyc
+*.pyo
+.vscode/
+*.log

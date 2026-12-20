@@ -1,0 +1,145 @@
+my_nav_node:
+  ros__parameters:
+    # 1. 静态先验地图（对齐 generate_rc_obstacle_world.py 的 14m x 6m 障碍赛场）
+    #    若无 PGM 或纯实时高程图测试，将 pgm_map_path 置空 "" 即可自动建空白图
+    pgm_map_path: "/home/wgk/decision_planning/SCU-TDT-V1/maps/rc_obstacle_2027.pgm"
+    pgm_flip_y: false           # rc_obstacle_2027.pgm 第 0 行对应 y=0；标准 SLAM PGM 设 true
+    map_width: 280              # 14.0m @ 0.05m
+    map_height: 120             # 6.0m  @ 0.05m
+    resolution: 0.05
+    origin_x: 0.0
+    origin_y: 0.0
+    map_frame: "map"
+    base_frame: "base_link"
+
+    # 2. 话题与控制频率（对齐 FAST-LIO + stair_elevation_node）
+    odom_topic: "/Odometry"
+    odom_qos_best_effort: false
+    goal_topic: "/goal_pose"
+    cmd_vel_topic: "/cmd_vel"
+    control_hz: 20.0
+
+    # 3. 2.5D 高程图融合（订阅 stair_elevation_node 发布的 GridMap）
+    enable_elevation_update: true
+    elevation_topic: "/stair_elevation/grid_map"
+    elevation_layer: "elevation"
+    enable_pointcloud_update: false
+    cloud_topic: "/cloud_registered"
+
+    # 4. Unitree Go2 规划与 MPPI 基础参数
+    robot_radius: 0.25
+    lookahead_dist: 0.60
+    max_vx: 0.85
+    max_vy: 0.50
+    max_wz: 1.50
+    omni_mode: true
+    tracker_type: "mppi"
+    enable_path_optimizer: true
+    enable_dynamic_replan: true
+    replan_check_horizon: 3.0
+    local_path_horizon: 2.0
+    lookahead_goal_dist: 0.80
+
+    planner:
+      pf_weight: 0.65
+      trav_weight: 1.00
+    optimizer:
+      obstacle_dist: 0.45
+      lambda_smooth: 1.0
+      lambda_distance: 5.0
+    mppi:
+      traversability_weight: 1.5
+      stair_max_vx: 0.35
+      stair_max_vy: 0.15
+
+    # 5. 2.5D 可通行性分析与四级脱困恢复
+    elevation_costmap:
+      h_flat: 0.05
+      h_max: 0.24
+      max_slope_rad: 0.56
+      enable_hole_fill: true
+      enable_despike_lethal: true
+    recovery:
+      enabled: true
+      stuck_timeout_s: 2.0
+      escape_speed: 0.18
+      backtrack_dist: 0.35
+
+    # 6. RC2027 8 关卡自动切换区域（坐标取自 generate_rc_obstacle_world.py，赛前按公布布局微调）
+    default_stage_mode: "FLAT_TRANSIT"
+    enable_auto_stage_switch: true
+    stage_zone_names:
+      - "brick_pit"
+      - "single_bridge"
+      - "high_wall"
+      - "stepping_stones"
+      - "gully_stairs"
+      - "tires"
+      - "low_frame"
+      - "slalom"
+
+    stage_zones:
+      brick_pit:
+        mode: "BRICK_BARK_PIT"
+        x_min: 0.55
+        y_min: 3.30
+        x_max: 2.70
+        y_max: 5.45
+        long_axis_is_x: true
+        enforce_short_edge_walls: false
+      single_bridge:
+        mode: "SINGLE_BRIDGE"
+        x_min: 3.98
+        y_min: 4.68
+        x_max: 6.98
+        y_max: 5.08
+        long_axis_is_x: true
+        enforce_short_edge_walls: true
+      high_wall:
+        mode: "HIGH_WALL"
+        x_min: 7.90
+        y_min: 4.40
+        x_max: 9.10
+        y_max: 5.36
+        long_axis_is_x: true
+        enforce_short_edge_walls: false
+      stepping_stones:
+        mode: "STEPPING_STONES"
+        x_min: 9.85
+        y_min: 4.45
+        x_max: 13.45
+        y_max: 5.31
+        long_axis_is_x: true
+        enforce_short_edge_walls: true
+      gully_stairs:
+        mode: "STAIR_SLOPE"
+        x_min: 0.65
+        y_min: 0.55
+        x_max: 3.40
+        y_max: 2.45
+        long_axis_is_x: true
+        enforce_short_edge_walls: false
+      tires:
+        mode: "TIRES"
+        x_min: 4.60
+        y_min: 0.60
+        x_max: 6.80
+        y_max: 1.70
+        long_axis_is_x: true
+        enforce_short_edge_walls: true
+      low_frame:
+        mode: "LOW_FRAME"
+        x_min: 8.00
+        y_min: 0.70
+        x_max: 8.92
+        y_max: 1.60
+        long_axis_is_x: true
+        enforce_short_edge_walls: false
+      slalom:
+        mode: "SLALOM"
+        x_min: 9.80
+        y_min: 0.50
+        x_max: 13.50
+        y_max: 3.40
+        long_axis_is_x: true
+        enforce_short_edge_walls: false
